@@ -113,3 +113,4 @@
 /etc/gamemode.ini
 /usr/local/bin/steam-arm64-gs-1280
 /home/USER/.local/share/applications/steam-arm64-gs-1280.desktop
+/usr/share/feedbackd/themes/qcom,cliffs.json

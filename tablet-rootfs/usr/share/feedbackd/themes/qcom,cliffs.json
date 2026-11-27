@@ -1,0 +1,84 @@
+{
+  "name": "qcom,cliffs",
+  "parent-name": "default",
+  "profiles": [
+    {
+      "name": "quiet",
+      "feedbacks": [
+        {
+          "event-name": "key-pressed",
+          "type": "VibraRumble",
+          "duration": 45
+        },
+        {
+          "event-name": "key-released",
+          "type": "VibraRumble",
+          "duration": 45
+        },
+        {
+          "event-name": "button-pressed",
+          "type": "VibraPattern",
+          "magnitudes": [
+            0.7
+          ],
+          "durations": [
+            50
+          ]
+        },
+        {
+          "event-name": "button-released",
+          "type": "VibraRumble",
+          "duration": 50
+        },
+        {
+          "event-name": "screen-capture",
+          "type": "VibraRumble",
+          "duration": 60
+        },
+        {
+          "event-name": "timeout-completed",
+          "type": "VibraRumble",
+          "duration": 120
+        },
+        {
+          "event-name": "message-new-instant",
+          "type": "VibraRumble",
+          "duration": 150
+        },
+        {
+          "event-name": "message-new-sms",
+          "type": "VibraRumble",
+          "duration": 150,
+          "count": 2,
+          "pause": 100
+        },
+        {
+          "event-name": "notification-new-generic",
+          "type": "VibraPattern",
+          "magnitudes": [
+            0.8,
+            0.0,
+            0.8
+          ],
+          "durations": [
+            80,
+            60,
+            80
+          ]
+        },
+        {
+          "event-name": "phone-incoming-call",
+          "type": "VibraPeriodic",
+          "magnitude": 0.8,
+          "duration": 1000
+        },
+        {
+          "event-name": "alarm-clock-elapsed",
+          "type": "VibraPeriodic",
+          "magnitude": 0.8,
+          "duration": 1000
+        }
+      ]
+    }
+  ]
+}
