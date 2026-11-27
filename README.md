@@ -32,7 +32,7 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works |
 | Battery gauge and charging (via ADSP, PMIC GLINK) | works |
 | Suspend: s2idle (power key), deep suspend | works (about 0.5-0.7 W asleep; SoC deep states not reached) |
-| Vibration motor | works, **felt** (2026-11-27: labelled pulses over `org.sigxcpu.Feedback.Haptic.Vibrate` and typing on the on-screen keyboard all felt; `feedbackd` on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`). Event-based feedback works too, but only with `tablet-rootfs/usr/share/feedbackd/themes/qcom,cliffs.json` - the stock `default` patterns are 7-12 ms LRA timings an ERM does not feel |
+| Vibration motor | works, **felt** (2026-11-27: labelled pulses over `org.sigxcpu.Feedback.Haptic.Vibrate` and typing on the on-screen keyboard all felt; `feedbackd` on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`). Event-based feedback works too, but only with `tablet-rootfs/usr/share/feedbackd/themes/qcom,cliffs.json` - the stock `default` patterns are 7-12 ms LRA timings an ERM does not feel; the four tuned events were felt and judged ok (2026-11-28, `scripts/haptic-test.sh`) |
 | Steam ARM64 + Proton Experimental ARM64 (games run) | works |
 | Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps); **never start a camera with the screen off**: it wedges the RPMh `apps_rsc` until a forced reboot; libcamera tuning and a landscape viewfinder quirk open |
 | Video: hardware H.264/HEVC encode and H.264/HEVC/VP9/AV1 decode (qcom-iris) | works (1080p60 H.264 decode 285 fps) |
