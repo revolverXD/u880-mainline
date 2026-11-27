@@ -73,18 +73,20 @@ if [ -d /sys/class/net/wlan0 ] && command -v iw >/dev/null 2>&1; then
   iw dev wlan0 set power_save "$WIFI_PS" 2>/dev/null || true
 fi
 
-# Display refresh rate via active Plasma Wayland session (non-fatal if no session is running)
-for sock in /run/user/[0-9]*/wayland-[0-9]; do
-  [ -S "$sock" ] || continue
-  RDIR=$(dirname "$sock")
-  WD=$(basename "$sock")
-  UID_NUM=$(basename "$RDIR")
-  USER_NAME=$(id -nu "$UID_NUM" 2>/dev/null) || continue
-  [ -S "$RDIR/bus" ] || continue
-  su -s /bin/sh "$USER_NAME" -c \
-    "QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RDIR DBUS_SESSION_BUS_ADDRESS=unix:path=$RDIR/bus kscreen-doctor output.DSI-1.mode.1600x2560@$HZ" \
-    >/dev/null 2>&1 || true
-  break
-done
+# Display refresh rate via active Plasma Wayland session (only when screen is ON; non-fatal if no session is running)
+if [ "$(cat /sys/class/backlight/u880-backlight/bl_power 2>/dev/null || echo 0)" = "0" ]; then
+  for sock in /run/user/[0-9]*/wayland-[0-9]; do
+    [ -S "$sock" ] || continue
+    RDIR=$(dirname "$sock")
+    WD=$(basename "$sock")
+    UID_NUM=$(basename "$RDIR")
+    USER_NAME=$(id -nu "$UID_NUM" 2>/dev/null) || continue
+    [ -S "$RDIR/bus" ] || continue
+    su -s /bin/sh "$USER_NAME" -c \
+      "QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RDIR DBUS_SESSION_BUS_ADDRESS=unix:path=$RDIR/bus kscreen-doctor output.DSI-1.mode.1600x2560@$HZ" \
+      >/dev/null 2>&1 || true
+    break
+  done
+fi
 
 exit 0

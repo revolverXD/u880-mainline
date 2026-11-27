@@ -1,0 +1,52 @@
+#!/bin/sh
+# Switch to power-saver when the screen turns off (bl_power != 0), and restore
+# the previous PowerProfiles profile when the screen turns back on (bl_power == 0).
+B=/sys/class/backlight/u880-backlight/bl_power
+STATE=/run/u880-prev-power-profile
+DEST=org.freedesktop.UPower.PowerProfiles
+OBJ=/org/freedesktop/UPower/PowerProfiles
+IFACE=org.freedesktop.UPower.PowerProfiles
+
+[ -f "$B" ] || exit 1
+
+get_profile() {
+	busctl get-property "$DEST" "$OBJ" "$IFACE" ActiveProfile 2>/dev/null \
+		| sed -n 's/^s "\(.*\)"$/\1/p'
+}
+
+set_profile() {
+	busctl set-property "$DEST" "$OBJ" "$IFACE" ActiveProfile s "$1" 2>/dev/null || true
+}
+
+restore_if_saved() {
+	if [ -f "$STATE" ]; then
+		prev=$(cat "$STATE" 2>/dev/null)
+		rm -f "$STATE"
+		[ -n "$prev" ] && set_profile "$prev"
+	fi
+}
+
+trap 'restore_if_saved; exit 0' INT TERM
+
+last=
+while :; do
+	if [ "$(cat "$B" 2>/dev/null)" = "0" ]; then
+		screen=on
+	else
+		screen=off
+	fi
+
+	if [ "$screen" != "$last" ]; then
+		if [ "$screen" = "off" ]; then
+			cur=$(get_profile)
+			if [ -n "$cur" ] && [ "$cur" != "power-saver" ]; then
+				echo "$cur" > "$STATE"
+				set_profile power-saver
+			fi
+		else
+			restore_if_saved
+		fi
+		last=$screen
+	fi
+	sleep 1
+done
