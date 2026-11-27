@@ -23,6 +23,7 @@
 /etc/NetworkManager/conf.d/20-u880-wifi-mac.conf
 /etc/NetworkManager/conf.d/30-u880-wifi-powersave.conf
 /usr/local/bin/u880-powerlog
+/usr/local/bin/u880-power-profile
 /usr/local/bin/pdlog.sh
 /usr/local/bin/qrtr_lookup.py
 /usr/local/bin/u880-mem-sleep

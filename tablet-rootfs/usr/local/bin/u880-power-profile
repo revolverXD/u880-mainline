@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Helper called by TuneD U880 power profiles to apply display refresh rate and Wi-Fi power-save.
+# Usage: u880-power-profile <power-saver|balanced|performance> <start|stop>
+set -u
+
+PROFILE="${1:-balanced}"
+ACTION="${2:-start}"
+
+# Only apply on 'start' — the next profile's 'start' will set its own target state.
+[ "$ACTION" = "start" ] || exit 0
+
+case "$PROFILE" in
+  power-saver)
+    HZ=60
+    WIFI_PS=on
+    P0_MIN=364800;  P0_MAX=1478400
+    P3_MIN=480000;  P3_MAX=1401600
+    P7_MIN=480000;  P7_MAX=1209600
+    GPU_MIN=255000000; GPU_MAX=500000000
+    UFS_H8=5000
+    ;;
+  balanced)
+    HZ=144
+    WIFI_PS=off
+    P0_MIN=364800;  P0_MAX=1900800
+    P3_MIN=480000;  P3_MAX=2611200
+    P7_MIN=480000;  P7_MAX=2803200
+    GPU_MIN=255000000; GPU_MAX=950000000
+    UFS_H8=50000
+    ;;
+  performance)
+    HZ=144
+    WIFI_PS=off
+    P0_MIN=1113600; P0_MAX=1900800
+    P3_MIN=1401600; P3_MAX=2611200
+    P7_MIN=1459200; P7_MAX=2803200
+    GPU_MIN=500000000; GPU_MAX=950000000
+    UFS_H8=150000
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+# Apply CPU/GPU min/max safely (reset min low first so max writes never fail with EINVAL)
+set_cpufreq() {
+  local pol="/sys/devices/system/cpu/cpufreq/$1"
+  [ -d "$pol" ] || return 0
+  local hwmin
+  hwmin=$(cat "$pol/cpuinfo_min_freq" 2>/dev/null) || return 0
+  echo "$hwmin" > "$pol/scaling_min_freq" 2>/dev/null || true
+  echo "$3"     > "$pol/scaling_max_freq" 2>/dev/null || true
+  echo "$2"     > "$pol/scaling_min_freq" 2>/dev/null || true
+}
+
+set_cpufreq policy0 "$P0_MIN" "$P0_MAX"
+set_cpufreq policy3 "$P3_MIN" "$P3_MAX"
+set_cpufreq policy7 "$P7_MIN" "$P7_MAX"
+
+GPU_DEV=/sys/class/devfreq/3d00000.qcom,kgsl-3d0
+if [ -d "$GPU_DEV" ]; then
+  echo 255000000 > "$GPU_DEV/min_freq" 2>/dev/null || true
+  echo "$GPU_MAX" > "$GPU_DEV/max_freq" 2>/dev/null || true
+  echo "$GPU_MIN" > "$GPU_DEV/min_freq" 2>/dev/null || true
+fi
+
+if [ -w /sys/devices/platform/soc/1d84000.ufshc/auto_hibern8 ]; then
+  echo "$UFS_H8" > /sys/devices/platform/soc/1d84000.ufshc/auto_hibern8 2>/dev/null || true
+fi
+
+# Wi-Fi power save (non-fatal if wlan0 is absent)
+if [ -d /sys/class/net/wlan0 ] && command -v iw >/dev/null 2>&1; then
+  iw dev wlan0 set power_save "$WIFI_PS" 2>/dev/null || true
+fi
+
+# Display refresh rate via active Plasma Wayland session (non-fatal if no session is running)
+for sock in /run/user/[0-9]*/wayland-[0-9]; do
+  [ -S "$sock" ] || continue
+  RDIR=$(dirname "$sock")
+  WD=$(basename "$sock")
+  UID_NUM=$(basename "$RDIR")
+  USER_NAME=$(id -nu "$UID_NUM" 2>/dev/null) || continue
+  [ -S "$RDIR/bus" ] || continue
+  su -s /bin/sh "$USER_NAME" -c \
+    "QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RDIR DBUS_SESSION_BUS_ADDRESS=unix:path=$RDIR/bus kscreen-doctor output.DSI-1.mode.1600x2560@$HZ" \
+    >/dev/null 2>&1 || true
+  break
+done
+
+exit 0
