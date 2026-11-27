@@ -26,13 +26,13 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ and pressure/major axes since 2026-11-27: idle interrupts 1330/s -> 14/s); the numbers that follow predate that change: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
 | Wi-Fi 6 (ath11k WCN6750) | works |
 | Bluetooth 5.4 (A2DP incl. LDAC, HID, BLE central and peripheral, factory address) | works; LE Audio untested |
-| Audio: 2 speakers (AW88261, 0 dB unity gain in UCM), DisplayPort audio, PipeWire | works |
-| Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works with `arecord`/`alsaucm`; PipeWire capture inside a Plasma session and capture across suspend not tested |
+| Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation), DisplayPort audio, PipeWire | works |
+| Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works (default PipeWire source in Plasma Mobile, verified before and after `s2idle`) |
 | Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works |
 | USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works |
 | Battery gauge and charging (via ADSP, PMIC GLINK) | works |
 | Suspend: s2idle (power key), deep suspend | works (about 0.5-0.7 W asleep; SoC deep states not reached) |
-| Vibration motor | works (no haptics service yet) |
+| Vibration motor | works (`feedbackd` active on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`, `plasma-keyboard` wired) |
 | Steam ARM64 + Proton Experimental ARM64 (games run) | works |
 | Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps); **never start a camera with the screen off**: it wedges the RPMh `apps_rsc` until a forced reboot; libcamera tuning and a landscape viewfinder quirk open |
 | Video: hardware H.264/HEVC encode and H.264/HEVC/VP9/AV1 decode (qcom-iris) | works (1080p60 H.264 decode 285 fps) |
@@ -361,10 +361,10 @@ The numbered list below is older than 8a/8b: items 1 and 2 (download the tarball
    - **Wallet:** apps that store passwords (Komikku, for example) crash with `No such object path '/org/freedesktop/secrets/aliases/default'` until a default wallet exists. KDE does not create one by itself, and the KWallet
      settings page shows no prompt. Create it once on the tablet (as the desktop user, in the session); a dialog asks for the wallet password, which is your choice and is not stored in this repo:
      ```
-     busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service CreateCollection 'a{sv}s' 1 org.freedesktop.Secret.Collection.Label s Default default
+     busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service CreateCollection 'a{sv}s' 1 org.freedesktop.Secret.Collection.Label s kdewallet default
      busctl --user call org.freedesktop.secrets /org/freedesktop/secrets/prompt/p0 org.freedesktop.Secret.Prompt Prompt s ""   # use the prompt path the first command printed
      ```
-     Check: `busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service ReadAlias s default` no longer returns `"/"`.
+     Use the same password as your SDDM login so `pam_kwallet5` unlocks `kdewallet` automatically on login. Check: `busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service ReadAlias s default` no longer returns `"/"`.
 
 **Sound needs one symlink that no file copy carries:** `ln -s ../../Qualcomm/sm8550/U880/U880.conf /usr/share/alsa/ucm2/conf.d/sm8550/U880.conf` (done by `build-rootfs-image.sh`). Without it the card exists (`/proc/asound/cards`: `sm8550 - U880`) but PipeWire only offers the profiles `off` and `pro-audio`, and `pactl list short sinks` shows only `auto_null`; with it there is `alsa_output.platform-sound.HiFi__Speaker__sink` after `systemctl --user restart wireplumber`.
 

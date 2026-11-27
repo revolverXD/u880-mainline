@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Auto-swap PipeWire speaker L/R channels on screen rotation for U880.
+
+Watches display rotation via iio-sensor-proxy orientation events and KWin's
+kwinoutputconfig.json (zero idle polling), queries the actual active DSI-1
+rotation with `kscreen-doctor -o` (so rotation-lock is respected), and updates
+the PipeWire speaker sink `channelMap` between [FL, FR] and [FR, FL].
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+from gi.repository import Gio, GLib
+
+SINK_NAME = "alsa_output.platform-sound.HiFi__Speaker__sink"
+SENSOR_BUS = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+SENSOR_IFACE = "net.hadess.SensorProxy"
+
+# Native panel is 1600x2560 portrait:
+#   Rotation 1 = 0 deg (portrait), 2 = 90 deg CCW (landscape),
+#   4 = 180 deg (inverted portrait), 8 = 270 deg CCW (inverted landscape).
+# Swap L/R when rotated 180 deg relative to the default landscape/portrait pair.
+SWAP_ROTATIONS = {4, 8}
+
+
+def get_dsi_rotation() -> int | None:
+    try:
+        out = subprocess.check_output(
+            ["kscreen-doctor", "-o"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"u880-speaker-rotate: kscreen-doctor failed: {e}", file=sys.stderr, flush=True)
+        return None
+
+    in_dsi = False
+    for line in out.splitlines():
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if clean.startswith("Output:"):
+            in_dsi = "DSI-1" in clean
+        elif in_dsi:
+            m = re.search(r"Rotation:\s*(\d+)", clean)
+            if m:
+                return int(m.group(1))
+    return None
+
+
+def find_speaker_sink() -> tuple[int, list[str]] | None:
+    try:
+        out = subprocess.check_output(
+            ["pw-dump"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        objs = json.loads(out)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as e:
+        print(f"u880-speaker-rotate: pw-dump failed: {e}", file=sys.stderr, flush=True)
+        return None
+
+    for obj in objs:
+        info = obj.get("info")
+        if not isinstance(info, dict):
+            continue
+        props = info.get("props") or {}
+        if props.get("node.name") == SINK_NAME:
+            chmap = []
+            for p in info.get("params", {}).get("Props", []):
+                if "channelMap" in p:
+                    chmap = list(p["channelMap"])
+                    break
+            return int(obj["id"]), chmap
+    return None
+
+
+def apply_channel_map(sink_id: int, desired: list[str]) -> bool:
+    arg = "{ channelMap = [ " + ", ".join(desired) + " ] }"
+    try:
+        subprocess.run(
+            ["pw-cli", "s", str(sink_id), "Props", arg],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=5,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"u880-speaker-rotate: pw-cli failed: {e}", file=sys.stderr, flush=True)
+        return False
+
+
+class SpeakerRotator:
+    def __init__(self, loop: GLib.MainLoop):
+        self.loop = loop
+        self.pending_id = 0
+        self.last_rot = None
+        self.sys_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+        # Listen to iio-sensor-proxy orientation changes without claiming the sensor
+        # (KWin claims it when screen is on; we never keep it awake when screen is off).
+        self.sys_bus.signal_subscribe(
+            SENSOR_BUS,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+            SENSOR_PATH,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_sensor_props,
+        )
+
+        # Also watch KWin's output config file for manual rotation changes.
+        cfg_path = os.path.expanduser("~/.config/kwinoutputconfig.json")
+        self.cfg_file = Gio.File.new_for_path(cfg_path)
+        try:
+            self.monitor = self.cfg_file.monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.monitor.connect("changed", self._on_file_changed)
+        except GLib.Error as e:
+            print(f"u880-speaker-rotate: file monitor warning: {e}", file=sys.stderr, flush=True)
+            self.monitor = None
+
+        # Initial sync after PipeWire + KWin settle.
+        self._schedule_sync(1500)
+
+    def _on_sensor_props(self, _conn, _sender, _path, _iface, _sig, params):
+        iface, changed, _inv = params.unpack()
+        if iface == SENSOR_IFACE and "AccelerometerOrientation" in changed:
+            self._schedule_sync(450)
+
+    def _on_file_changed(self, _mon, _f1, _f2, event):
+        if event in (
+            Gio.FileMonitorEvent.CHANGED,
+            Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+            Gio.FileMonitorEvent.CREATED,
+            Gio.FileMonitorEvent.MOVED_IN,
+        ):
+            self._schedule_sync(300)
+
+    def _schedule_sync(self, delay_ms: int):
+        if self.pending_id:
+            GLib.source_remove(self.pending_id)
+        self.pending_id = GLib.timeout_add(delay_ms, self._do_sync)
+
+    def _do_sync(self) -> bool:
+        self.pending_id = 0
+        rot = get_dsi_rotation()
+        if rot is None:
+            return False
+
+        sink = find_speaker_sink()
+        if sink is None:
+            return False
+
+        sink_id, cur_map = sink
+        desired = ["FR", "FL"] if rot in SWAP_ROTATIONS else ["FL", "FR"]
+        if cur_map != desired:
+            if apply_channel_map(sink_id, desired):
+                print(
+                    f"u880-speaker-rotate: rotation={rot} -> sink {sink_id} channelMap={desired}",
+                    flush=True,
+                )
+        self.last_rot = rot
+        return False
+
+    def stop(self):
+        if self.pending_id:
+            GLib.source_remove(self.pending_id)
+            self.pending_id = 0
+        self.loop.quit()
+
+
+def main():
+    loop = GLib.MainLoop()
+    app = SpeakerRotator(loop)
+    signal.signal(signal.SIGTERM, lambda *_: app.stop())
+    signal.signal(signal.SIGINT, lambda *_: app.stop())
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

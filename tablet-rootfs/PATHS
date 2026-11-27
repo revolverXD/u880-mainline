@@ -108,6 +108,8 @@
 /etc/udev/rules.d/90-u880-flash-led.rules
 /usr/local/bin/u880-autobrightness
 /etc/systemd/user/u880-autobrightness.service
+/usr/local/bin/u880-speaker-rotate
+/etc/systemd/user/u880-speaker-rotate.service
 /etc/gamemode.ini
 /usr/local/bin/steam-arm64-gs-1280
 /home/USER/.local/share/applications/steam-arm64-gs-1280.desktop
