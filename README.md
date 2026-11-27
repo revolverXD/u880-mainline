@@ -32,7 +32,7 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works |
 | Battery gauge and charging (via ADSP, PMIC GLINK) | works |
 | Suspend: s2idle (power key), deep suspend | works (about 0.5-0.7 W asleep; SoC deep states not reached) |
-| Vibration motor | works (`feedbackd` active on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`, `plasma-keyboard` wired) |
+| Vibration motor | works, **felt** (2026-11-27: labelled pulses over `org.sigxcpu.Feedback.Haptic.Vibrate` and typing on the on-screen keyboard all felt; `feedbackd` on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`) - but event-based feedback is silent: the installed `default` feedbackd theme has no `Haptic` entries |
 | Steam ARM64 + Proton Experimental ARM64 (games run) | works |
 | Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps); **never start a camera with the screen off**: it wedges the RPMh `apps_rsc` until a forced reboot; libcamera tuning and a landscape viewfinder quirk open |
 | Video: hardware H.264/HEVC encode and H.264/HEVC/VP9/AV1 decode (qcom-iris) | works (1080p60 H.264 decode 285 fps) |
