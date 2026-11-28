@@ -28,6 +28,7 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | Bluetooth 5.4 (A2DP incl. LDAC, HID, BLE central and peripheral, factory address) | works; LE Audio untested |
 | Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation), DisplayPort audio, PipeWire | works |
 | USB-C to 3.5 mm audio dongle | works if the dongle is **active** (own codec: enumerated as a USB sound card in about 1 s, and the default output follows the plug and the unplug). A **passive/analog** adapter does nothing (F66) |
+| microSD (UHS-I slot) | works: a SanDisk SN512 runs SDR104 - 85 MB/s read, 60 MB/s write, flat over 4 GiB, unchanged under CPU load, 0 controller errors (F47 update). Two older cards fail the 200 MHz tuning and need `sdhci-caps-mask`, which caps every card. Not tested across `s2idle` |
 | Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works (default PipeWire source in Plasma Mobile, verified before and after `s2idle`) |
 | Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works (all through `libssc`/`hexagonrpcd`; the gyroscope is readable at about 21 Hz but has no consumer API - `iio-sensor-proxy` upstream has no gyroscope interface, F67) |
 | USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works |
