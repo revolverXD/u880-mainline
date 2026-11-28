@@ -29,7 +29,7 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation), DisplayPort audio, PipeWire | works |
 | USB-C to 3.5 mm audio dongle | works if the dongle is **active** (own codec: enumerated as a USB sound card in about 1 s, and the default output follows the plug and the unplug). A **passive/analog** adapter does nothing (F66) |
 | Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works (default PipeWire source in Plasma Mobile, verified before and after `s2idle`) |
-| Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works |
+| Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works (all through `libssc`/`hexagonrpcd`; the gyroscope is readable at about 21 Hz but has no consumer API - `iio-sensor-proxy` upstream has no gyroscope interface, F67) |
 | USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works |
 | Battery gauge and charging (via ADSP, PMIC GLINK) | works |
 | Suspend: s2idle (power key), deep suspend | works (about 0.5-0.7 W asleep; SoC deep states not reached) |
