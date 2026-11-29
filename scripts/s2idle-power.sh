@@ -35,10 +35,9 @@ for d,n,name in sorted(out,reverse=True):
   if d>0: print(f"  irq{n}: +{d}  {name}")
 ' "$1" "$2"; }
 { echo "== start $(date +%T) status=$(cat $B/status) cap=$(cat $B/capacity)% V=${V}uV mem_sleep='$(cat /sys/power/mem_sleep)' bl_power=$(cat /sys/class/backlight/*/bl_power 2>/dev/null)"
-  echo "== A: awake, screen off, ${S}s + ${PW}s tail (same shape as phase B)"
+  echo "== A: awake, screen off, ${AW}s"
 } > $L
 eval "${PRE:-}"
-AW=$((S+PW))
 A0=$(snap); cp /proc/interrupts /tmp/sp.i0
 sleep $AW
 A1=$(snap); cp /proc/interrupts /tmp/sp.i1; idle > /tmp/sp.idle0
