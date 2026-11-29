@@ -1,10 +1,13 @@
 #!/bin/bash
 # Deep-sleep prize measurement, run ON the tablet: battery power in "screen off, awake" vs "s2idle",
 # plus what actually fires inside the sleep window. No debugfs needed, so it runs on the production image.
-# usage: [S=120] [POSTWAKE=30] [PRE='cmd'] bash /root/s2idle-power.sh [log]
-# The tablet must be ON BATTERY (status=Discharging); a charging cable makes charge_counter useless.
+# usage: [S=120] [AW=$((S+POSTWAKE))] [POSTWAKE=30] [PRE='cmd'] [THZ=arch-timer-Hz] bash /root/s2idle-power.sh [log]
+# S = seconds to ask s2idle for. AW = seconds of awake, screen-off baseline (phase A). Keep AW short
+# (300) and S long (900): sleep current is resolved by (B - awake_part_of_B), not by A-B.
+# The tablet must be ON BATTERY (status=Discharging); a charging cable makes charge_counter useless
+# and, measured 2026-11-29, a connected cable also makes suspend abort.
 # Wakes itself with an RTC alarm (that is pm_wakeup_irq 117 = pm8xxx_rtc_alarm on this build).
-S=${S:-120}; PW=${POSTWAKE:-30}; L=${1:-/root/s2idle-power.log}
+S=${S:-120}; PW=${POSTWAKE:-30}; AW=${AW:-$((S+PW))}; L=${1:-/root/s2idle-power.log}
 B=/sys/class/power_supply/qcom-battmgr-bat
 V=$(cat $B/voltage_now)   # uV, read once. mA is the honest number: the gauge sags under load.
 pw() { python3 -c 'import sys
@@ -57,14 +60,26 @@ qs > /tmp/sp.q1
 sleep $PW
 T1=$(date +%s)
 A2=$(snap); W=$((T1-T0))
-{ echo "   resume $(date +%T) wall-window=${W}s wake-irq=$(cat /sys/power/pm_wakeup_irq 2>&1)"
-  echo "   B: -$(($A1-$A2)) uAh in ${W}s$(pw $(($A1-$A2)) $W)  (A and B windows must both be ${AW}s to compare)"
-  echo "   verified asleep time in this cycle (kernel timekeeping accounting):"
-  journalctl -b 0 -k --no-pager 2>/dev/null | awk '
-    /PM: suspend entry/ {en=1; s=0; n=0; wk=""}
+# The kernel's own sleep accounting for this cycle: "<asleep s> <intervals> <wake irq>"
+ASLP=$(journalctl -b 0 -k --no-pager --since "@$T0" 2>/dev/null | awk '
+    /PM: suspend entry/ {en=1}
     /Timekeeping suspended for/ {if (en) {split($0,p,"suspended for "); split(p[2],a," "); s+=a[1]; n++}}
     /Triggering wakeup from/ {if (en) wk=$(NF-1)" "$NF}
-    /PM: suspend exit/ {if (en) {printf "     %.3f s asleep in %d intervals, wake %s\n", s, n, wk; en=0}}'
+    /PM: suspend exit/ {en=0}
+    END {if (n) printf "%.3f %d %s\n", s, n, wk}' | tail -1)
+{ echo "   resume $(date +%T) wall-window=${W}s wake-irq=$(cat /sys/power/pm_wakeup_irq 2>&1)"
+  echo "   B: -$(($A1-$A2)) uAh in ${W}s$(pw $(($A1-$A2)) $W)  (phase A window was ${AW}s)"
+  echo "   verified asleep time in this cycle (kernel timekeeping accounting): ${ASLP:-none}"
+  python3 -c 'import sys
+b_uAh,W,sa=int(sys.argv[1]),int(sys.argv[2]),float(sys.argv[3])
+a_uAh,AW=int(sys.argv[4]),int(sys.argv[5])
+r=a_uAh/AW                       # uAh per second while awake, screen off
+if sa>0:
+    sleep=b_uAh-r*(W-sa)         # subtract the awake part of the B window
+    print(f"   SLEEP RATE ESTIMATE: {sleep/1000/(sa/3600):6.1f} mA over {sa:.0f} s verified asleep "
+          f"(awake baseline {r*3600/1000:.1f} mA, awake part of B = {W-sa:.0f} s)")
+else:
+    print("   no verified sleep in this cycle, no rate")' "$((A1-A2))" "$W" "${ASLP%% *}" "$((A0-A1))" "$AW"
   echo "== saving A-B = $(( (A0-A1) - (A1-A2) )) uAh over equal windows"
   echo "== qcom_stats deltas over the suspend (count, duration in arch timer ticks)"
   if [ -s /tmp/sp.q0 ]; then
