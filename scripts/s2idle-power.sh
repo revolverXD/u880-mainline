@@ -38,10 +38,18 @@ for d,n,name in sorted(out,reverse=True):
   echo "== A: awake, screen off, ${AW}s"
 } > $L
 eval "${PRE:-}"
+# FB_BLANK_POWERDOWN (4), not just blanked-but-powered (0). A powered panel plus live DSI link is tens
+# of mA: sp8 read 145.5 mA with bl_power=0 against sp6's 81.7 mA with bl_power=4, same setup.
+for f in /sys/class/backlight/*/bl_power; do [ "$(cat $f 2>/dev/null)" = 4 ] || echo 4 > $f 2>/dev/null; done
+sleep 2
 A0=$(snap); cp /proc/interrupts /tmp/sp.i0
 sleep $AW
 A1=$(snap); cp /proc/interrupts /tmp/sp.i1; idle > /tmp/sp.idle0
-{ echo "   A: -$(($A0-$A1)) uAh in ${AW}s$(pw $(($A0-$A1)) $AW)"
+# Self-check of the gauge: the coulomb counter is an estimate (Android's own history jumped 111 mAh
+# while charging). Printed raw: sign convention is whatever the driver reports, µAh/s == µA.
+CUR=$(for i in 1 2 3 4 5; do cat $B/current_now 2>/dev/null; sleep 1; done | tr '
+' ' ')
+{ echo "   A: -$(($A0-$A1)) uAh in ${AW}s$(pw $(($A0-$A1)) $AW)  [gauge IBAT samples: ${CUR}]"
   echo "== B: s2idle ${S}s (RTC alarm +${S}), then ${PW}s awake before the second read"
 } >> $L
 echo 0 > /sys/class/rtc/rtc0/wakealarm
