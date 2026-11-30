@@ -42,6 +42,7 @@ eval "${PRE:-}"
 # of mA: sp8 read 145.5 mA with bl_power=0 against sp6's 81.7 mA with bl_power=4, same setup.
 for f in /sys/class/backlight/*/bl_power; do [ "$(cat $f 2>/dev/null)" = 4 ] || echo 4 > $f 2>/dev/null; done
 sleep 2
+echo "   backlight after PRE: $(for f in /sys/class/backlight/*/bl_power; do printf "%s=%s " "${f#/sys/class/backlight/}" "$(cat $f 2>/dev/null)"; done)"
 A0=$(snap); cp /proc/interrupts /tmp/sp.i0
 sleep $AW
 A1=$(snap); cp /proc/interrupts /tmp/sp.i1; idle > /tmp/sp.idle0
