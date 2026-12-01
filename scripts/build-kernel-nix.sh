@@ -14,7 +14,16 @@ done
 if [ -z "$L" ]; then P=$(nix-build '<nixpkgs>' -A openssl.out --no-out-link 2>/dev/null) && [ -e "$P/lib/libcrypto.so.3" ] && L=$P/lib; fi   # a clean store has none yet: build/fetch it
 [ -n "$L" ] || { echo "no x86_64 openssl lib in /nix/store and nix-build of nixpkgs#openssl failed"; exit 1; }
 M="LLVM=1 HOSTCC=gcc HOSTCXX=g++ HOSTLD=ld ARCH=arm64 LOCALVERSION=-u880e"
-nix-shell -p llvmPackages.clang-unwrapped llvmPackages.lld llvmPackages.llvm gcc gnumake flex bison bc openssl perl elfutils zlib cpio python3 kmod --run "export LD_LIBRARY_PATH=$L; cd $T && make $M -j\$(nproc) $TARGETS"
+NIX_PKGS="llvmPackages.clang-unwrapped llvmPackages.lld llvmPackages.llvm gcc gnumake flex bison bc openssl perl elfutils zlib cpio python3 kmod"
+RUST_ENV=""
+if grep -q '^CONFIG_RUST=y' "$T/.config" 2>/dev/null || [[ "$TARGETS" == *rust* ]]; then
+  NIX_PKGS="$NIX_PKGS rustc rust-bindgen-unwrapped"
+  RLS=$(nix-build '<nixpkgs>' -A rustPlatform.rustLibSrc --no-out-link 2>/dev/null)
+  LCL=$(nix-build '<nixpkgs>' -A llvmPackages.libclang.lib --no-out-link 2>/dev/null)/lib
+  [ -d "$RLS" ] && M="$M RUST_LIB_SRC=$RLS"
+  [ -d "$LCL" ] && RUST_ENV="export LIBCLANG_PATH=$LCL;"
+fi
+nix-shell -p $NIX_PKGS --run "export LD_LIBRARY_PATH=$L; $RUST_ENV cd $T && make $M -j\$(nproc) $TARGETS"
 if [ -n "${MODULES_OUT:-}" ]; then
-  nix-shell -p llvmPackages.clang-unwrapped llvmPackages.lld llvmPackages.llvm gcc gnumake flex bison bc openssl perl elfutils zlib cpio python3 kmod --run "export LD_LIBRARY_PATH=$L; cd $T && make $M INSTALL_MOD_PATH=$(mkdir -p "$MODULES_OUT" && cd "$MODULES_OUT" && pwd) INSTALL_MOD_STRIP=1 modules_install"
+  nix-shell -p $NIX_PKGS --run "export LD_LIBRARY_PATH=$L; $RUST_ENV cd $T && make $M INSTALL_MOD_PATH=$(mkdir -p "$MODULES_OUT" && cd "$MODULES_OUT" && pwd) INSTALL_MOD_STRIP=1 modules_install"
 fi
