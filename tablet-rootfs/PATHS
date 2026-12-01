@@ -112,8 +112,6 @@
 /usr/local/bin/u880-speaker-rotate
 /etc/systemd/user/u880-speaker-rotate.service
 /usr/share/plasma-systemmonitor/adreno.page
-/usr/share/libcamera/ipa/simple/ov13b10.yaml
-/usr/share/libcamera/ipa/simple/gc05a2.yaml
 /etc/gamemode.ini
 /usr/local/bin/steam-arm64-gs-1280
 /home/USER/.local/share/applications/steam-arm64-gs-1280.desktop
