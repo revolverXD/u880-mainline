@@ -1,12 +1,25 @@
 #!/bin/sh
-# U880: hexagonrpcd-adsp-sensorspd ships with Conflicts=suspend.target, so systemd stops it before every suspend, and a
-# clean stop is not restarted by Restart=always. A start job issued from this hook is dropped because suspend.target is
-# still active during "post", so schedule the restart a few seconds later, when the target has stopped.
+# U880:
+# - On pre-suspend: stop iio-sensor-proxy so libssc cleanly closes its QRTR/QMI
+#   streams to ADSP SSC (otherwise kwin_wayland's ClaimAccelerometer keeps ADSP
+#   polling qmi8658 at up to 110 Hz during s2idle, ~66 glink/s & 136 ipcc/s).
+# - On post-resume: hexagonrpcd-adsp-sensorspd has Conflicts=suspend.target so
+#   systemd stops it before suspend; schedule a restart of both daemons 3 s
+#   after resume (after suspend.target deactivates).
 # Install: /usr/lib/systemd/system-sleep/u880-sensors-resume (mode 755).
-[ "$1" = post ] || exit 0
 case "$2" in
   suspend|hybrid-sleep|suspend-then-hibernate) ;;
   *) exit 0 ;;
 esac
-logger -t u880-sensors "resume from $2: restarting hexagonrpcd-adsp-sensorspd in 3 s"
-systemd-run --quiet --on-active=3s --unit=u880-sensors-restart systemctl restart hexagonrpcd-adsp-sensorspd.service
+
+case "$1" in
+  pre)
+    logger -t u880-sensors "pre-$2: stopping iio-sensor-proxy to quiesce ADSP SSC"
+    timeout 2 systemctl stop iio-sensor-proxy.service 2>/dev/null || true
+    ;;
+  post)
+    logger -t u880-sensors "post-$2: restarting hexagonrpcd-adsp-sensorspd and iio-sensor-proxy in 3 s"
+    systemd-run --quiet --on-active=3s --unit=u880-sensors-restart \
+      sh -c 'systemctl restart hexagonrpcd-adsp-sensorspd.service && systemctl start iio-sensor-proxy.service'
+    ;;
+esac
