@@ -23040,7 +23040,7 @@
 +#endif
 --- a/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
 +++ b/drivers/gpu/drm/msm/adreno/a7xx_catalog.c
-@@ -452,6 +452,43 @@
+@@ -452,6 +452,44 @@
  		},
  		.preempt_record_size = 3572 * SZ_1K,
  	}, {
@@ -23053,10 +23053,10 @@
 +		},
 +		.gmem = SZ_1M + SZ_512K,
 +		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
-+		/* IFPC requires separate device qualification. */
 +		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
 +			  ADRENO_QUIRK_HAS_HW_APRIV |
-+			  ADRENO_QUIRK_PREEMPTION,
++			  ADRENO_QUIRK_PREEMPTION |
++			  ADRENO_QUIRK_IFPC,
 +		.funcs = &a7xx_gpu_funcs,
 +		.zapfw = "gen71100_zap.mbn",
 +		.a6xx = &(const struct a6xx_info) {
@@ -23064,6 +23064,7 @@
 +			.protect = &a730_protect,
 +			.pwrup_reglist = &a7xx_pwrup_reglist,
 +			.dyn_pwrup_reglist = &a7xx_dyn_pwrup_reglist,
++			.ifpc_reglist = &a750_ifpc_reglist,
 +			.gbif_cx = a640_gbif,
 +			.gmu_chipid = 0x70b0000,
 +			.gmu_cgc_mode = 0x00020202,

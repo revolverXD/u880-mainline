@@ -21,7 +21,7 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | Area | Status |
 |---|---|
 | CPU, cpufreq, cpuidle, thermal (DT cooling maps + userspace guard) | works |
-| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, `ACV perfmode_bw`) | works (non-fatal page-fault messages in games) |
+| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`) | works (non-fatal page-fault messages in games) |
 | Display: native DPU + dual DSI, DSC, UBWC, 144/120/90/60 Hz, DPMS, backlight, auto-brightness | works (the MDSS power-domain wedge is fixed; touch reports are best at 144 Hz) |
 | Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ and pressure/major axes since 2026-11-27: idle interrupts 1330/s -> 14/s); the numbers that follow predate that change: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
 | Wi-Fi 6 (ath11k WCN6750) | works |
