@@ -23,6 +23,7 @@
 /etc/NetworkManager/conf.d/10-u880-usb0-unmanaged.conf
 /etc/NetworkManager/conf.d/20-u880-wifi-mac.conf
 /etc/NetworkManager/conf.d/30-u880-wifi-powersave.conf
+/etc/NetworkManager/dispatcher.d/20-u880-wifi-resume
 /usr/local/bin/u880-powerlog
 /usr/local/bin/u880-power-profile
 /usr/local/bin/u880-power-follow-screen

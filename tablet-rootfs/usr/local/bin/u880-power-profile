@@ -12,7 +12,8 @@ ACTION="${2:-start}"
 case "$PROFILE" in
   power-saver)
     HZ=60
-    WIFI_PS=on
+    # Keep Wi-Fi PS off: WCN6750 drops incoming ARP packets in power_save mode (NOTES.md:555 / 30-u880-wifi-powersave.conf).
+    WIFI_PS=off
     P0_MIN=364800;  P0_MAX=1478400
     P3_MIN=480000;  P3_MAX=1401600
     P7_MIN=480000;  P7_MAX=1209600

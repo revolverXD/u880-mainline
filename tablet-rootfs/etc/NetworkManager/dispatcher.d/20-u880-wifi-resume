@@ -1,0 +1,15 @@
+#!/bin/sh
+# U880: ensure WCN6750 power_save stays off and announce IP via gratuitous ARP on wlan0 up (fixes post-s2idle SSH reachability).
+IFACE="$1"
+ACTION="$2"
+
+[ "$IFACE" = "wlan0" ] || exit 0
+[ "$ACTION" = "up" ] || exit 0
+
+iw dev wlan0 set power_save off 2>/dev/null || true
+
+IP="${IP4_ADDRESS_0%%/*}"
+if [ -n "$IP" ] && command -v arping >/dev/null 2>&1; then
+  arping -U -c 2 -w 1 -I wlan0 "$IP" >/dev/null 2>&1 || true
+fi
+exit 0
