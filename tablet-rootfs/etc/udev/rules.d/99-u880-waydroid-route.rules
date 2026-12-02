@@ -1,2 +1,0 @@
-# U880: Trigger default-route helper when Waydroid creates its container veth interface.
-ACTION=="add", SUBSYSTEM=="net", KERNEL=="veth*", RUN+="/usr/bin/systemd-run --no-block --unit=u880-waydroid-route /usr/local/bin/u880-waydroid-route"
