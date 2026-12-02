@@ -21,19 +21,19 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | Area | Status |
 |---|---|
 | CPU, cpufreq, cpuidle, thermal (DT cooling maps + userspace guard) | works |
-| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`) | works (non-fatal page-fault messages in games) |
+| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, KDE System Monitor plugin in `tools/adreno-stats/`) | works (non-fatal page-fault messages in games) |
 | Display: native DPU + dual DSI, DSC, UBWC, 144/120/90/60 Hz, DPMS, backlight, auto-brightness | works (the MDSS power-domain wedge is fixed; touch reports are best at 144 Hz) |
 | Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ and pressure/major axes since 2026-11-27: idle interrupts 1330/s -> 14/s); the numbers that follow predate that change: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
-| Wi-Fi 6 (ath11k WCN6750) | works |
+| Wi-Fi 6 (ath11k WCN6750) | works (incl. bounded Wi-Fi Direct P2P concurrency and automatic inbound reachability after `s2idle`) |
 | Bluetooth 5.4 (A2DP incl. LDAC, HID, BLE central and peripheral, factory address) | works; LE Audio untested |
 | Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation), DisplayPort audio, PipeWire | works |
 | USB-C to 3.5 mm audio dongle | works if the dongle is **active** (own codec: enumerated as a USB sound card in about 1 s, and the default output follows the plug and the unplug). A **passive/analog** adapter does nothing (F66) |
 | microSD (UHS-I slot) | works: a SanDisk SN512 runs SDR104 - 85 MB/s read, 60 MB/s write, flat over 4 GiB, unchanged under CPU load, 0 controller errors (F47 update). Two older cards fail the 200 MHz tuning and need `sdhci-caps-mask`, which caps every card. Survives `s2idle`: the device, the mount and the data come back with 0 controller errors (F47) |
 | Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works (default PipeWire source in Plasma Mobile, verified before and after `s2idle`) |
-| Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works (all through `libssc`/`hexagonrpcd`; the gyroscope is readable at about 21 Hz but has no consumer API - `iio-sensor-proxy` upstream has no gyroscope interface, F67) |
+| Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works (all through `libssc`/`hexagonrpcd`; the gyroscope is readable at about 21 Hz but has no consumer API - `iio-sensor-proxy` upstream has no gyroscope interface, F67; a ROHM `bu52053nvx` Hall Effect sensor is also present on ADSP SSC but not yet exposed in upstream `libssc`) |
 | USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works |
 | Battery gauge and charging (via ADSP, PMIC GLINK) | works |
-| Suspend: s2idle (power key), deep suspend | works (about 0.5-0.7 W asleep; SoC deep states not reached) |
+| Suspend: s2idle (power key), deep suspend | works (~0.16–0.19 W / ~40–47 mA in 7 h real-world desktop `s2idle` with `NOIGNORE=1` + IFPC, 0 spurious wakeups; SoC deep states not reached) |
 | Vibration motor | works, **felt** (2026-11-27: labelled pulses over `org.sigxcpu.Feedback.Haptic.Vibrate` and typing on the on-screen keyboard all felt; `feedbackd` on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`). Event-based feedback works too, but only with `tablet-rootfs/usr/share/feedbackd/themes/qcom,cliffs.json` - the stock `default` patterns are 7-12 ms LRA timings an ERM does not feel; the four tuned events were felt and judged ok (2026-11-28, `scripts/haptic-test.sh`) |
 | Steam ARM64 + Proton Experimental ARM64 (games run) | works |
 | Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps); **never start a camera with the screen off**: it wedges the RPMh `apps_rsc` until a forced reboot; libcamera tuning and a landscape viewfinder quirk open |
@@ -74,7 +74,7 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 
 | Path | What |
 |---|---|
-| `kernel/` | `u880-kernel-delta-7.4.patch` + `u880-7.4.config` (every source change vs vanilla 7.4-rc4, current); `u880-kernel-delta.patch` + `u880_defconfig` + `u880.config` (vs vanilla 7.3.1, previous) |
+| `kernel/` | `u880-kernel-delta-7.4.patch` + `u880-7.4.config` (every source change vs vanilla 7.4-rc4, current); `u880-kernel-delta.patch` + `u880_defconfig` + `u880.config` (vs vanilla 7.3.1, previous); `BUILDING-NEW-KERNEL.md` (porting and build guide) |
 | `dts/u880.dts` | the production device tree as one source file (decompiled from the working DTB, plus our additions) |
 | `stage1/*.dtso`, `stage1/initramfs/` | DT overlays used while bringing the board up; the rescue/boot initramfs source (busybox, `init`) |
 | `stock-dt/` | parsers for the device trees in the stock firmware (`dtbo.py`, `vb.py`). The decompiled vendor trees (`dtb2` = SoC DT, `o25` = board overlay) are **not published**: regenerate them from your own `vendor_boot`/`dtbo` |
@@ -83,7 +83,7 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 | `power/`, `usb/`, `sensors/` | extra tablet config grouped by area, with their own notes |
 | `steam/` | **`INSTALL.md`: install native ARM64 Steam, the desktop and gamescope launchers, extra Proton builds (DroidDeck, GE-Proton ARM64)**; `README-arm64.md` = how it was first assembled |
 | `scripts/` | build, flash, test and measurement scripts (each starts with a comment explaining it) |
-| `tools/` | small helpers: BLE test server, audio dropout analyser, rumble tool, profiles of test runs |
+| `tools/` | small helpers: KDE System Monitor Adreno GPU plugin (`adreno-stats/`), BLE test server, audio dropout analyser, rumble tool |
 
 **Paths:** the scripts were written for the repo living at `/home/USER/External/work/src/mainline`, with `LineageOS/` (AOSP `prebuilts/clang/...` and `system/tools/mkbootimg`) next to it in `/home/USER/External/work/src/`. The newer scripts find their own directory; for the older ones rewrite the prefix once (run it in the repo root, with `SRC` set as at the top of this section; the clone may have any name, only `LineageOS/` has to sit next to it; steps 2 to 7 do not need them (the scripts used there find their own directory); the `sed` lines modify about 30 tracked files, so do not commit them: `git checkout .` undoes them):
 
@@ -417,6 +417,6 @@ from your stock `qcom,mdss-dsi-*` nodes (`scripts/decode-panel-cmds.py`), and th
 
 ## Credits and licences
 
-Linux (GPL-2.0), the [senemos-uke-kernel-mainline](https://github.com/MCC45TR/senemos-uke-kernel-mainline) series (MIT) and the uke drivers it carries, Qualcomm's AudioReach topology and UCM
+Linux (GPL-2.0), the [senemos-uke-kernel-mainline](https://github.com/MCC45TR/senemos-uke-kernel-mainline) series (MIT) and the uke drivers it carries, [uke-linux-hardware-support](https://github.com/linuxgamer/uke-linux-hardware-support) (MIT, `tools/adreno-stats/`), Qualcomm's AudioReach topology and UCM
 conventions, Arch Linux ARM, KDE Plasma Mobile, Mesa, gamescope, Valve's Steam/Proton for ARM64, bkerler/edl. Our own files in this repo (scripts, notes, DT additions, overlays) are published under the
 GPL-2.0-only (see `LICENSE`). Vendor firmware and stock images are not part of this repository and keep their own licences. `stage1/initramfs/bin/busybox`, `busybox-extras` and `lib/ld-musl-aarch64.so.1` are prebuilt static aarch64 binaries of BusyBox 1.37.0 (GPL-2.0-only, source: `https://busybox.net/downloads/busybox-1.37.0.tar.bz2`) and musl libc (MIT, `https://musl.libc.org`); where exactly these two binaries were taken from was not recorded.
