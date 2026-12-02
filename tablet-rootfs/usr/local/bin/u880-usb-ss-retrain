@@ -1,15 +1,32 @@
 #!/bin/sh
 # Boot race on U880: g_cdc binds before UCSI reports the plug orientation (gpio122), so the redriver/QMP lanes are not
-# routed yet and the PC link trains at USB 2. Wait for the orientation, then re-enumerate once if stuck at high-speed.
+# routed yet — the PC link either trains at USB 2 or drops to "not attached" when the orientation flip reconfigures QMP.
+# Wait for the orientation, then re-enumerate once if in device mode and stuck at high-speed or dropped to not attached.
 i=0
 while [ $i -lt 30 ]; do
 	o=$(cat /sys/class/typec/port0/orientation 2>/dev/null)
-	[ "$o" = normal ] || [ "$o" = reverse ] && break
+	case "$o" in
+		normal|reverse) break ;;
+	esac
 	i=$((i + 1)); sleep 1
 done
+case "$o" in
+	normal|reverse) ;;
+	*) exit 0 ;;
+esac
+# Let UCSI / pmic_glink_altmode finish QMP/redriver reconfiguration before checking UDC state.
+sleep 1
+[ -d /sys/class/typec/port0-partner ] || exit 0
+grep -q '\[device\]' /sys/class/typec/port0/data_role 2>/dev/null || exit 0
 for u in /sys/class/udc/*; do
-	[ "$(cat $u/state)" = configured ] && [ "$(cat $u/current_speed)" = high-speed ] &&
-		[ "$(cat $u/maximum_speed)" = super-speed ] || continue
-	echo disconnect > $u/soft_connect; sleep 1; echo connect > $u/soft_connect
-	echo "$(basename $u): re-enumerated for SuperSpeed (orientation $o)"
+	[ -e "$u/soft_connect" ] || continue
+	st=$(cat "$u/state" 2>/dev/null)
+	spd=$(cat "$u/current_speed" 2>/dev/null)
+	max=$(cat "$u/maximum_speed" 2>/dev/null)
+	if [ "$st" = "not attached" ] || { [ "$st" = configured ] && [ "$spd" = high-speed ] && [ "$max" = super-speed ]; }; then
+		echo disconnect > "$u/soft_connect"
+		sleep 1
+		echo connect > "$u/soft_connect"
+		echo "$(basename "$u"): re-enumerated gadget (orientation $o, was $st/$spd)"
+	fi
 done
