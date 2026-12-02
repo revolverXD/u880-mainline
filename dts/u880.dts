@@ -1391,7 +1391,8 @@
 				reg = <0xae94000 0x400>;
 				compatible = "qcom,mdss-dsi-ctrl";
 
-				panel@0 {
+				u880_panel: panel@0 {
+					phandle = <0x7f00051b>;
 					backlight = <0x7f000202>;
 					enn-gpios = <0x16c 0x14 0x00>;
 					enp-gpios = <0x16c 0x13 0x00>;
@@ -15749,6 +15750,8 @@
 				phandle = <0x411>;
 
 				touchscreen@1 {
+					panel = <0x7f00051b>;
+					iovcc-supply = <0x150>;
 					pinctrl-0 = <0x7f000129>;
 					pinctrl-names = "default";
 					reset-gpios = <0x16c 0x80 0x01>;

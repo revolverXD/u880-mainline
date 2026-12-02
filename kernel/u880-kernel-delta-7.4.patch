@@ -86840,8 +86840,35 @@
  MODULE_DEVICE_TABLE(of, pm8xxx_vib_id_table);
 --- a/drivers/input/touchscreen/novatek-nvt-ts.c
 +++ b/drivers/input/touchscreen/novatek-nvt-ts.c
-@@ -32,6 +32,8 @@
+@@ -6,6 +6,7 @@
+  * Copyright (c) 2023 Hans de Goede <hdegoede@redhat.com>
+  */
  
++#include <drm/drm_panel.h>
+ #include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/interrupt.h>
+@@ -14,6 +15,9 @@
+ #include <linux/input/mt.h>
+ #include <linux/input/touchscreen.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/regulator/consumer.h>
++#include <linux/workqueue.h>
+ 
+ #include <linux/unaligned.h>
+ 
+@@ -30,8 +34,17 @@
+ #define NVT_TS_PARAMS_CHIP_ID		0x0e
+ #define NVT_TS_PARAMS_SIZE		0x0f
+ 
++#define NVT_TS_EVENT_MAP_HOST_CMD	0x50
++#define NVT_TS_HOST_CMD_DEEP_SLEEP	0x11
++#define NVT_TS_EVENT_MAP_RESET_COMPLETE	0x60
++#define NVT_TS_RESET_STATE_REK		0xa1
++#define NVT_TS_RESET_STATE_MAX		0xaf
++#define NVT_TS_ESD_MARKER		0x77
++
  #define NVT_TS_MAX_TOUCHES		10
  #define NVT_TS_MAX_SIZE			4096
 +#define NVT_TS_NT365XX_BUF_SIZE		65
@@ -86849,7 +86876,7 @@
  
  #define NVT_TS_TOUCH_INVALID		0xff
  #define NVT_TS_TOUCH_SLOT_SHIFT		3
-@@ -49,16 +51,52 @@
+@@ -49,19 +62,89 @@
  
  struct nvt_ts_i2c_chip_data {
  	u8 chip_id;
@@ -86872,14 +86899,10 @@
 +};
 +
 +/*
-+ * The NT36523N raises one interrupt per scan frame (about 440 per second, independent of the display refresh
-+ * and not changeable from the host), which keeps the SoC from idling even with no finger down (apps_rsc about
-+ * 490 wakeups per second). The IRQ is one-shot, so sleeping at the end of the IRQ thread masks it and skips the
-+ * frames in between. Sleep longer while nothing touches the panel and not at all (by default) while a finger is
-+ * down, so tracking keeps the full rate and only the first-touch latency grows (by up to idle_delay_us).
-+ * Both default to 0 (every frame): at 8 ms the interrupt rate falls from 442 to 83 per second and the SoC wakeups from
-+ * 526 to 229 per second, but a battery A/B with the screen on (3 rounds x 40 s) showed no power change beyond the
-+ * +-60 mW noise (1714 / 1669 / 1718 mW at 0 / 8 / 16 ms), so the latency is not worth paying by default.
++ * With IRQF_TRIGGER_RISING on the NT36523N, untouched idle IRQs already drop to 0/s.
++ * These optional throttling knobs remain available (default 0 = process every edge)
++ * to cap active event rates if desired; sleeping in the oneshot IRQ thread masks the
++ * interrupt and skips intermediate frames.
 + */
 +static unsigned int idle_delay_us;
 +module_param(idle_delay_us, uint, 0644);
@@ -86894,29 +86917,80 @@
 +	const struct nvt_ts_i2c_chip_data *chip;
  	struct input_dev *input;
  	struct gpio_desc *reset_gpio;
- 	struct regulator_bulk_data regulators[2];
+-	struct regulator_bulk_data regulators[2];
++	struct regulator *vcc;
++	struct regulator *iovcc;
  	struct touchscreen_properties prop;
++	struct mutex lock;
++	struct drm_panel_follower panel_follower;
++	struct work_struct resume_work;
  	int max_touches;
 -	u8 buf[NVT_TS_TOUCH_SIZE * NVT_TS_MAX_TOUCHES];
-+	bool page_ok;	/* event page selected since the last reset; only the IRQ thread and start() touch it */
-+	bool stopped_for_pm;	/* nvt_ts_prepare() stopped the chip; nvt_ts_complete() restarts it */
+-};
+-
+-static int nvt_ts_read_data(struct i2c_client *client, u8 reg, u8 *data, int count)
++	bool is_panel_follower;
++	bool panel_prepared;
++	bool opened;
++	bool powered;
++	bool page_ok;	/* event page selected since the last reset */
++	bool stopped_for_pm;	/* nvt_ts_prepare() quiesced touch until nvt_ts_complete() */
 +	u8 buf[NVT_TS_NT365XX_BUF_SIZE];
- };
- 
- static int nvt_ts_read_data(struct i2c_client *client, u8 reg, u8 *data, int count)
-@@ -80,7 +118,27 @@
- 
- 	ret = i2c_transfer(client->adapter, msg, ARRAY_SIZE(msg));
- 	if (ret != ARRAY_SIZE(msg)) {
--		dev_err(&client->dev, "Error reading from 0x%02x: %d\n", reg, ret);
-+		dev_err_ratelimited(&client->dev, "Error reading from 0x%02x: %d\n", reg, ret);
-+		return (ret < 0) ? ret : -EIO;
++};
++
++static int nvt_ts_regulators_enable(struct nvt_ts_data *data)
++{
++	int error;
++
++	if (data->iovcc) {
++		error = regulator_enable(data->iovcc);
++		if (error)
++			return error;
++	}
++	if (data->vcc) {
++		error = regulator_enable(data->vcc);
++		if (error) {
++			if (data->iovcc)
++				regulator_disable(data->iovcc);
++			return error;
++		}
 +	}
 +
 +	return 0;
 +}
 +
-+static int nvt_ts_set_page(struct nvt_ts_data *data)
++static void nvt_ts_regulators_disable(struct nvt_ts_data *data)
++{
++	if (data->vcc)
++		regulator_disable(data->vcc);
++	if (data->iovcc)
++		regulator_disable(data->iovcc);
++}
++
++static int nvt_ts_read_data_quiet(struct i2c_client *client, u8 reg, u8 *data,
++				  int count, bool quiet)
+ {
+ 	struct i2c_msg msg[2] = {
+ 		{
+@@ -80,11 +163,76 @@
+ 
+ 	ret = i2c_transfer(client->adapter, msg, ARRAY_SIZE(msg));
+ 	if (ret != ARRAY_SIZE(msg)) {
+-		dev_err(&client->dev, "Error reading from 0x%02x: %d\n", reg, ret);
++		if (!quiet)
++			dev_err_ratelimited(&client->dev, "Error reading from 0x%02x: %d\n", reg, ret);
+ 		return (ret < 0) ? ret : -EIO;
+ 	}
+ 
+ 	return 0;
++}
++
++static int nvt_ts_read_data(struct i2c_client *client, u8 reg, u8 *data, int count)
++{
++	return nvt_ts_read_data_quiet(client, reg, data, count, false);
++}
++
++static int nvt_ts_set_page_quiet(struct nvt_ts_data *data, bool quiet)
 +{
 +	u32 addr = data->chip->event_buf_addr;
 +	u8 cmd[3] = { 0xff, (addr >> 16) & 0xff, (addr >> 8) & 0xff };
@@ -86929,11 +87003,54 @@
 +	if (ret != sizeof(cmd)) {
 +		/* The chip is unreachable (in reset, unpowered, or mid-boot) and a level IRQ re-fires at
 +		 * its scan rate, so an unbounded dev_err floods the console and starves the box. */
-+		dev_err_ratelimited(&data->client->dev, "Error selecting event page: %d\n", ret);
- 		return (ret < 0) ? ret : -EIO;
- 	}
++		if (!quiet)
++			dev_err_ratelimited(&data->client->dev, "Error selecting event page: %d\n", ret);
++		return (ret < 0) ? ret : -EIO;
++	}
++
++	return 0;
++}
++
++static int nvt_ts_set_page(struct nvt_ts_data *data)
++{
++	return nvt_ts_set_page_quiet(data, false);
++}
++
++static int nvt_ts_wait_fw_ready(struct nvt_ts_data *data)
++{
++	unsigned int delay_ms = data->chip->reset_delay_ms ?: 500;
++	unsigned int tries = (delay_ms > 50) ? (delay_ms - 50) / 10 : 1;
++	u8 state = 0;
++
++	if (!data->chip->event_buf_addr) {
++		msleep(data->chip->reset_delay_ms ?: 100);
++		return 0;
++	}
++
++	msleep(50);
++	while (tries--) {
++		if (!nvt_ts_set_page_quiet(data, true) &&
++		    !nvt_ts_read_data_quiet(data->client,
++					    NVT_TS_EVENT_MAP_RESET_COMPLETE,
++					    &state, 1, true) &&
++		    state >= NVT_TS_RESET_STATE_REK &&
++		    state <= NVT_TS_RESET_STATE_MAX) {
++			data->page_ok = true;
++			return 0;
++		}
++		usleep_range(10000, 12000);
++	}
++
++	data->page_ok = !nvt_ts_set_page(data);
++	if (!data->page_ok)
++		dev_warn_ratelimited(&data->client->dev,
++				     "FW reset ready timeout (state=0x%02x)\n", state);
++
++	return data->page_ok ? 0 : -ETIMEDOUT;
+ }
  
-@@ -92,13 +150,36 @@
+ static irqreturn_t nvt_ts_irq(int irq, void *dev_id)
+@@ -92,13 +240,44 @@
  	struct nvt_ts_data *data = dev_id;
  	struct device *dev = &data->client->dev;
  	int i, error, slot, x, y;
@@ -86969,11 +87086,19 @@
 +			sum += data->buf[i];
 +		if ((u8)(sum + data->buf[NVT_TS_NT365XX_BUF_SIZE - 1]) != 0)
 +			return IRQ_HANDLED;
++
++		if (data->buf[0] == NVT_TS_ESD_MARKER &&
++		    data->buf[1] == NVT_TS_ESD_MARKER &&
++		    data->buf[2] == NVT_TS_ESD_MARKER &&
++		    data->buf[3] == NVT_TS_ESD_MARKER &&
++		    data->buf[4] == NVT_TS_ESD_MARKER &&
++		    data->buf[5] == NVT_TS_ESD_MARKER)
++			return IRQ_HANDLED;
 +	}
  
  	for (i = 0; i < data->max_touches; i++) {
  		touch = &data->buf[i * NVT_TS_TOUCH_SIZE];
-@@ -107,8 +188,11 @@
+@@ -107,12 +286,17 @@
  			continue;
  
  		slot = touch[0] >> NVT_TS_TOUCH_SLOT_SHIFT;
@@ -86986,7 +87111,13 @@
  			continue;
  		}
  
-@@ -121,10 +205,11 @@
+ 		switch (touch[0] & NVT_TS_TOUCH_TYPE_MASK) {
++		case 0:
++			continue;
+ 		case NVT_TS_TOUCH_NEW:
+ 		case NVT_TS_TOUCH_UPDATE:
+ 			active = true;
+@@ -121,133 +305,153 @@
  			active = false;
  			break;
  		default:
@@ -86995,11 +87126,16 @@
  			continue;
  		}
  
-+		touching |= active;
- 		slot--;
+-		slot--;
  		x = (touch[1] << 4) | (touch[3] >> 4);
  		y = (touch[2] << 4) | (touch[3] & 0x0f);
-@@ -132,11 +217,31 @@
++		if (active && data->prop.max_x && data->prop.max_y &&
++		    (x > data->prop.max_x || y > data->prop.max_y))
++			continue;
++
++		touching |= active;
++		slot--;
+ 
  		input_mt_slot(data->input, slot);
  		input_mt_report_slot_state(data->input, MT_TOOL_FINGER, active);
  		touchscreen_report_pos(data->input, &data->prop, x, y, true);
@@ -87021,68 +87157,125 @@
 +	if (delay)
 +		usleep_range(delay, delay + delay / 4);
 +
-+	return IRQ_HANDLED;
+ 	return IRQ_HANDLED;
 +
 +backoff:
 +	/* A chip that NACKs (panel power-down in suspend, reset, still booting) leaves the level IRQ asserted
 +	 * and this thread would re-run every ~0.15 ms until the PM suspend hook masks it (about 420 failures
 +	 * at s2idle entry). Back off so that window costs a few dozen calls instead. */
 +	usleep_range(4000, 6000);
- 	return IRQ_HANDLED;
- }
- 
-@@ -151,8 +256,17 @@
- 		return error;
- 	}
- 
-+	/* Same order as probe(): release reset, let the controller boot, only then unmask the IRQ.
-+	 * INT is asserted while the chip boots, so enabling it first gives a level-interrupt storm
-+	 * of failed I2C reads (seen on the U880 every time the display turns off and back on). */
-+	gpiod_set_value_cansleep(data->reset_gpio, 0);
-+	msleep(data->chip->reset_delay_ms ?: 100);
++	return IRQ_HANDLED;
++}
 +
-+	/* The reset cleared the page register: select the event page now; if the chip is not ready yet the
-+	 * IRQ thread retries (page_ok). */
-+	data->page_ok = !nvt_ts_set_page(data);
++static int nvt_ts_power_on_locked(struct nvt_ts_data *data)
++{
++	int error;
 +
- 	enable_irq(data->client->irq);
--	gpiod_set_value_cansleep(data->reset_gpio, 0);
- 
- 	return 0;
- }
-@@ -166,31 +280,43 @@
- 	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
- }
- 
--static int nvt_ts_suspend(struct device *dev)
-+/*
-+ * Quiesce in .prepare, not .suspend: on the U880 the panel (a TDDI that shares the chip's power and reset)
-+ * goes down in its own .suspend, which can run before this device's .suspend. The chip then NACKs while its
-+ * level IRQ is still enabled, and the IRQ thread spins on failed transfers (about 420 per s2idle entry,
-+ * some timing out for 1 s each once the I2C controller is down). .prepare runs before any .suspend.
-+ */
-+static int nvt_ts_prepare(struct device *dev)
- {
- 	struct nvt_ts_data *data = i2c_get_clientdata(to_i2c_client(dev));
- 
- 	guard(mutex)(&data->input->mutex);
- 
--	if (input_device_enabled(data->input))
-+	if (input_device_enabled(data->input)) {
- 		nvt_ts_stop(data->input);
-+		data->stopped_for_pm = true;
++	error = nvt_ts_regulators_enable(data);
++	if (error) {
++		dev_err(&data->client->dev, "failed to enable regulators: %d\n", error);
++		return error;
 +	}
- 
- 	return 0;
++
++	/* Same order as probe(): release reset, let the controller boot, only then unmask the IRQ. */
++	gpiod_direction_output(data->reset_gpio, 0);
++	nvt_ts_wait_fw_ready(data);
++
++	enable_irq(data->client->irq);
++	data->powered = true;
++
++	return 0;
++}
++
++static void nvt_ts_power_off_locked(struct nvt_ts_data *data)
++{
++	static const u8 deep_sleep_cmd[2] = {
++		NVT_TS_EVENT_MAP_HOST_CMD,
++		NVT_TS_HOST_CMD_DEEP_SLEEP,
++	};
++	int i;
++
++	disable_irq(data->client->irq);
++
++	if (data->chip->event_buf_addr && data->page_ok)
++		i2c_master_send(data->client, deep_sleep_cmd, sizeof(deep_sleep_cmd));
++
++	if (data->input) {
++		for (i = 0; i < data->max_touches; i++) {
++			input_mt_slot(data->input, i);
++			input_mt_report_slot_state(data->input, MT_TOOL_FINGER, false);
++		}
++		input_mt_sync_frame(data->input);
++		input_sync(data->input);
++	}
++
++	gpiod_direction_output(data->reset_gpio, 1);
++	data->page_ok = false;
++	nvt_ts_regulators_disable(data);
++	data->powered = false;
++}
++
++static int nvt_ts_sync_power_locked(struct nvt_ts_data *data)
++{
++	bool want = data->input && data->opened && !data->stopped_for_pm &&
++		    (!data->is_panel_follower || data->panel_prepared);
++
++	if (want && !data->powered)
++		return nvt_ts_power_on_locked(data);
++	if (!want && data->powered)
++		nvt_ts_power_off_locked(data);
++
++	return 0;
  }
  
--static int nvt_ts_resume(struct device *dev)
-+static void nvt_ts_complete(struct device *dev)
+ static int nvt_ts_start(struct input_dev *dev)
  {
- 	struct nvt_ts_data *data = i2c_get_clientdata(to_i2c_client(dev));
+ 	struct nvt_ts_data *data = input_get_drvdata(dev);
+-	int error;
+-
+-	error = regulator_bulk_enable(ARRAY_SIZE(data->regulators), data->regulators);
+-	if (error) {
+-		dev_err(&data->client->dev, "failed to enable regulators\n");
+-		return error;
+-	}
+-
+-	enable_irq(data->client->irq);
+-	gpiod_set_value_cansleep(data->reset_gpio, 0);
+-
+-	return 0;
++
++	guard(mutex)(&data->lock);
++	data->opened = true;
++	return nvt_ts_sync_power_locked(data);
+ }
  
- 	guard(mutex)(&data->input->mutex);
+ static void nvt_ts_stop(struct input_dev *dev)
+ {
+ 	struct nvt_ts_data *data = input_get_drvdata(dev);
  
+-	disable_irq(data->client->irq);
+-	gpiod_set_value_cansleep(data->reset_gpio, 1);
+-	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
+-}
+-
+-static int nvt_ts_suspend(struct device *dev)
+-{
+-	struct nvt_ts_data *data = i2c_get_clientdata(to_i2c_client(dev));
+-
+-	guard(mutex)(&data->input->mutex);
+-
+-	if (input_device_enabled(data->input))
+-		nvt_ts_stop(data->input);
+-
+-	return 0;
+-}
+-
+-static int nvt_ts_resume(struct device *dev)
+-{
+-	struct nvt_ts_data *data = i2c_get_clientdata(to_i2c_client(dev));
+-
+-	guard(mutex)(&data->input->mutex);
+-
 -	if (input_device_enabled(data->input))
 -		nvt_ts_start(data->input);
 -
@@ -87090,44 +87283,86 @@
 -}
 -
 -static DEFINE_SIMPLE_DEV_PM_OPS(nvt_ts_pm_ops, nvt_ts_suspend, nvt_ts_resume);
-+	if (data->stopped_for_pm) {
-+		data->stopped_for_pm = false;
-+		if (input_device_enabled(data->input))
-+			nvt_ts_start(data->input);
-+	}
+-
+-static int nvt_ts_probe(struct i2c_client *client)
+-{
++	guard(mutex)(&data->lock);
++	data->opened = false;
++	nvt_ts_sync_power_locked(data);
 +}
 +
-+static const struct dev_pm_ops nvt_ts_pm_ops = {
-+	.prepare = nvt_ts_prepare,
-+	.complete = nvt_ts_complete,
-+};
++static int nvt_ts_init_device(struct nvt_ts_data *data)
++{
++	struct i2c_client *client = data->client;
+ 	struct device *dev = &client->dev;
++	const struct nvt_ts_i2c_chip_data *chip = data->chip;
+ 	int error, width, height, irq_type;
+-	struct nvt_ts_data *data;
+-	const struct nvt_ts_i2c_chip_data *chip;
+ 	struct input_dev *input;
  
- static int nvt_ts_probe(struct i2c_client *client)
- {
-@@ -214,6 +340,7 @@
- 		return -EINVAL;
- 
- 	data->client = client;
-+	data->chip = chip;
- 	i2c_set_clientdata(client, data);
- 
- 	/*
-@@ -243,9 +370,11 @@
+-	if (!client->irq) {
+-		dev_err(dev, "Error no irq specified\n");
+-		return -EINVAL;
+-	}
+-
+-	data = devm_kzalloc_obj(dev, *data);
+-	if (!data)
+-		return -ENOMEM;
+-
+-	chip = device_get_match_data(&client->dev);
+-	if (!chip)
+-		return -EINVAL;
+-
+-	data->client = client;
+-	i2c_set_clientdata(client, data);
+-
+-	/*
+-	 * VCC is the analog voltage supply
+-	 * IOVCC is the digital voltage supply
+-	 */
+-	data->regulators[0].supply = "vcc";
+-	data->regulators[1].supply = "iovcc";
+-	error = devm_regulator_bulk_get(dev, ARRAY_SIZE(data->regulators), data->regulators);
+-	if (error) {
+-		dev_err(dev, "cannot get regulators: %d\n", error);
+-		return error;
+-	}
+-
+-	error = regulator_bulk_enable(ARRAY_SIZE(data->regulators), data->regulators);
++	if (READ_ONCE(data->input))
++		return 0;
++
++	error = nvt_ts_regulators_enable(data);
+ 	if (error) {
+ 		dev_err(dev, "failed to enable regulators: %d\n", error);
+ 		return error;
  	}
  
- 	/* Wait for controller to come out of reset before params read */
+-	data->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+-	error = PTR_ERR_OR_ZERO(data->reset_gpio);
+-	if (error) {
+-		regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
+-		dev_err(dev, "failed to request reset GPIO: %d\n", error);
+-		return error;
+-	}
+-
+-	/* Wait for controller to come out of reset before params read */
 -	msleep(100);
 -	error = nvt_ts_read_data(data->client, NVT_TS_PARAMETERS_START,
--				 data->buf, NVT_TS_PARAMS_SIZE);
-+	msleep(chip->reset_delay_ms ?: 100);
-+	error = nvt_ts_set_page(data);
-+	if (!error)
-+		error = nvt_ts_read_data(data->client, NVT_TS_PARAMETERS_START,
-+					 data->buf, NVT_TS_PARAMS_SIZE);
- 	gpiod_set_value_cansleep(data->reset_gpio, 1); /* Put back in reset */
- 	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
++	gpiod_direction_output(data->reset_gpio, 0);
++	nvt_ts_wait_fw_ready(data);
++	error = nvt_ts_read_data(client, NVT_TS_PARAMETERS_START,
+ 				 data->buf, NVT_TS_PARAMS_SIZE);
+-	gpiod_set_value_cansleep(data->reset_gpio, 1); /* Put back in reset */
+-	regulator_bulk_disable(ARRAY_SIZE(data->regulators), data->regulators);
++	gpiod_direction_output(data->reset_gpio, 1); /* Put back in reset */
++	data->page_ok = false;
++	nvt_ts_regulators_disable(data);
  	if (error)
-@@ -282,6 +411,10 @@
+ 		return error;
+ 
+@@ -282,6 +486,10 @@
  
  	input_set_abs_params(input, ABS_MT_POSITION_X, 0, width - 1, 0, 0);
  	input_set_abs_params(input, ABS_MT_POSITION_Y, 0, height - 1, 0, 0);
@@ -87138,7 +87373,12 @@
  	touchscreen_parse_properties(input, true, &data->prop);
  
  	error = input_mt_init_slots(input, data->max_touches,
-@@ -294,7 +427,7 @@
+@@ -289,25 +497,202 @@
+ 	if (error)
+ 		return error;
+ 
+-	data->input = input;
+ 	input_set_drvdata(input, data);
  
  	error = devm_request_threaded_irq(dev, client->irq, NULL, nvt_ts_irq,
  					  IRQF_ONESHOT | IRQF_NO_AUTOEN |
@@ -87147,7 +87387,198 @@
  					  client->name, data);
  	if (error) {
  		dev_err(dev, "failed to request irq: %d\n", error);
-@@ -316,11 +449,21 @@
+ 		return error;
+ 	}
+ 
++	mutex_lock(&data->lock);
++	WRITE_ONCE(data->input, input);
++	if (data->is_panel_follower)
++		data->panel_prepared = true;
++	mutex_unlock(&data->lock);
++
+ 	error = input_register_device(input);
+ 	if (error) {
+ 		dev_err(dev, "failed to register input device: %d\n", error);
++		mutex_lock(&data->lock);
++		WRITE_ONCE(data->input, NULL);
++		mutex_unlock(&data->lock);
+ 		return error;
+ 	}
+ 
+ 	return 0;
++}
++
++static void nvt_ts_resume_work(struct work_struct *work)
++{
++	struct nvt_ts_data *data = container_of(work, struct nvt_ts_data, resume_work);
++	int error;
++
++	if (!READ_ONCE(data->input)) {
++		error = nvt_ts_init_device(data);
++		if (error)
++			dev_err(&data->client->dev, "deferred touch init failed: %d\n", error);
++		return;
++	}
++
++	guard(mutex)(&data->lock);
++	error = nvt_ts_sync_power_locked(data);
++	if (error)
++		dev_err(&data->client->dev, "failed to power on touch: %d\n", error);
++}
++
++static int nvt_ts_panel_prepared(struct drm_panel_follower *follower)
++{
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
++
++	guard(mutex)(&data->lock);
++	data->panel_prepared = true;
++	if (!data->input || (data->opened && !data->stopped_for_pm && !data->powered))
++		schedule_work(&data->resume_work);
++
++	return 0;
++}
++
++static int nvt_ts_panel_unpreparing(struct drm_panel_follower *follower)
++{
++	struct nvt_ts_data *data = container_of(follower, struct nvt_ts_data, panel_follower);
++
++	cancel_work_sync(&data->resume_work);
++
++	guard(mutex)(&data->lock);
++	data->panel_prepared = false;
++	nvt_ts_sync_power_locked(data);
++
++	return 0;
++}
++
++static const struct drm_panel_follower_funcs nvt_ts_panel_follower_funcs = {
++	.panel_prepared = nvt_ts_panel_prepared,
++	.panel_unpreparing = nvt_ts_panel_unpreparing,
++};
++
++/*
++ * Quiesce in .prepare, not .suspend: on the U880 the panel (a TDDI that shares the chip's power and reset)
++ * goes down in its own .suspend, which can run before this device's .suspend. .prepare runs before any .suspend.
++ */
++static int nvt_ts_prepare(struct device *dev)
++{
++	struct nvt_ts_data *data = i2c_get_clientdata(to_i2c_client(dev));
++
++	cancel_work_sync(&data->resume_work);
++
++	guard(mutex)(&data->lock);
++	data->stopped_for_pm = true;
++	nvt_ts_sync_power_locked(data);
++
++	return 0;
++}
++
++static void nvt_ts_complete(struct device *dev)
++{
++	struct nvt_ts_data *data = i2c_get_clientdata(to_i2c_client(dev));
++
++	guard(mutex)(&data->lock);
++	data->stopped_for_pm = false;
++	if (!data->input) {
++		if (data->is_panel_follower && data->panel_prepared)
++			schedule_work(&data->resume_work);
++		return;
++	}
++
++	if (data->is_panel_follower) {
++		if (data->panel_prepared && data->opened && !data->powered)
++			schedule_work(&data->resume_work);
++	} else {
++		nvt_ts_sync_power_locked(data);
++	}
++}
++
++static const struct dev_pm_ops nvt_ts_pm_ops = {
++	.prepare = nvt_ts_prepare,
++	.complete = nvt_ts_complete,
++};
++
++static int nvt_ts_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct nvt_ts_data *data;
++	const struct nvt_ts_i2c_chip_data *chip;
++	int error;
++
++	if (!client->irq) {
++		dev_err(dev, "Error no irq specified\n");
++		return -EINVAL;
++	}
++
++	data = devm_kzalloc_obj(dev, *data);
++	if (!data)
++		return -ENOMEM;
++
++	chip = device_get_match_data(&client->dev);
++	if (!chip)
++		return -EINVAL;
++
++	data->client = client;
++	data->chip = chip;
++	i2c_set_clientdata(client, data);
++
++	error = devm_mutex_init(dev, &data->lock);
++	if (error)
++		return error;
++	INIT_WORK(&data->resume_work, nvt_ts_resume_work);
++
++	data->is_panel_follower = drm_is_panel_follower(dev);
++
++	/*
++	 * VCC is the analog voltage supply
++	 * IOVCC is the digital voltage supply
++	 * For TDDI panel followers, analog/display rails are owned by the panel
++	 * and only IOVCC is requested directly (VCC is optional).
++	 */
++	if (data->is_panel_follower) {
++		data->iovcc = devm_regulator_get(dev, "iovcc");
++		if (IS_ERR(data->iovcc))
++			return dev_err_probe(dev, PTR_ERR(data->iovcc),
++					     "cannot get iovcc regulator\n");
++		data->vcc = devm_regulator_get_optional(dev, "vcc");
++		if (IS_ERR(data->vcc)) {
++			error = PTR_ERR(data->vcc);
++			if (error != -ENODEV)
++				return dev_err_probe(dev, error,
++						     "cannot get vcc regulator\n");
++			data->vcc = NULL;
++		}
++	} else {
++		data->vcc = devm_regulator_get(dev, "vcc");
++		if (IS_ERR(data->vcc))
++			return dev_err_probe(dev, PTR_ERR(data->vcc),
++					     "cannot get vcc regulator\n");
++		data->iovcc = devm_regulator_get(dev, "iovcc");
++		if (IS_ERR(data->iovcc))
++			return dev_err_probe(dev, PTR_ERR(data->iovcc),
++					     "cannot get iovcc regulator\n");
++	}
++
++	data->reset_gpio = devm_gpiod_get(dev, "reset",
++					  data->is_panel_follower ? GPIOD_ASIS : GPIOD_OUT_LOW);
++	if (IS_ERR(data->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(data->reset_gpio),
++				     "failed to request reset GPIO\n");
++
++	if (data->is_panel_follower) {
++		data->panel_follower.funcs = &nvt_ts_panel_follower_funcs;
++		error = devm_drm_panel_add_follower(dev, &data->panel_follower);
++		if (error)
++			return dev_err_probe(dev, error,
++					     "failed to register panel follower\n");
++		return 0;
++	}
++
++	return nvt_ts_init_device(data);
+ }
+ 
+ static const struct nvt_ts_i2c_chip_data nvt_nt11205_ts_data = {
+@@ -316,11 +701,21 @@
  
  static const struct nvt_ts_i2c_chip_data nvt_nt36672a_ts_data = {
  	.chip_id = 0x08,
@@ -87169,7 +87600,7 @@
  	{ }
  };
  MODULE_DEVICE_TABLE(of, nvt_ts_of_match);
-@@ -328,6 +471,7 @@
+@@ -328,6 +723,7 @@
  static const struct i2c_device_id nvt_ts_i2c_id[] = {
  	{ .name = "nt11205-ts", .driver_data = (unsigned long)&nvt_nt11205_ts_data },
  	{ .name = "nt36672a-ts", .driver_data = (unsigned long)&nvt_nt36672a_ts_data },

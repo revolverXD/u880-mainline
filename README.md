@@ -23,7 +23,7 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 | CPU, cpufreq, cpuidle, thermal (DT cooling maps + userspace guard) | works |
 | GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, KDE System Monitor plugin in `tools/adreno-stats/`) | works (non-fatal page-fault messages in games) |
 | Display: native DPU + dual DSI, DSC, UBWC, 144/120/90/60 Hz, DPMS, backlight, auto-brightness | works (the MDSS power-domain wedge is fixed; touch reports are best at 144 Hz) |
-| Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ and pressure/major axes since 2026-11-27: idle interrupts 1330/s -> 14/s); the numbers that follow predate that change: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
+| Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ + pressure/major axes since 2026-11-27; `drm_panel_follower` + `iovcc-supply` + deep sleep / ESD filtering since 2026-12-02: 0 idle IRQs/s and 0 I2C errors across boot, DPMS screen off/on, and `s2idle`); the numbers that follow predate those changes: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
 | Wi-Fi 6 (ath11k WCN6750) | works (incl. bounded Wi-Fi Direct P2P concurrency and automatic inbound reachability after `s2idle`) |
 | Bluetooth 5.4 (A2DP incl. LDAC, HID, BLE central and peripheral, factory address) | works; LE Audio untested |
 | Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation), DisplayPort audio, PipeWire | works |

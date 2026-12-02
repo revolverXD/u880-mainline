@@ -12,7 +12,7 @@ SKIP_DIRS = ('include/generated', 'include/config', 'arch/arm64/include/generate
 GENERATED = ('security/apparmor/rlim_names.h', 'security/apparmor/capability_names.h', 'security/apparmor/net_names.h')   # written by the AppArmor build
 def is_src(rel):
     b = os.path.basename(rel)
-    if rel in GENERATED: return False
+    if rel in GENERATED or (rel.startswith('rust/exports_') and b.endswith('_generated.h')): return False
     if b.endswith(('.mod.c', '.dtb.S', '.o.cmd')) or b.startswith('.'): return False
     if any(rel.startswith(d + '/') or rel == d for d in SKIP_DIRS): return False
     return b.endswith(SRC_EXT) or b in SRC_NAMES or b.startswith('Kconfig')
