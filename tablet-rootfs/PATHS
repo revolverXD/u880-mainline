@@ -128,3 +128,4 @@
 /etc/tuned/profiles/u880-performance/tuned.conf
 /etc/tuned/profiles/u880-performance/script.sh
 /etc/systemd/system/u880-swayidle.service.d/debug.conf
+/etc/tmpfiles.d/u880-pm-debug.conf
