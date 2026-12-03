@@ -1,7 +1,11 @@
 #!/bin/sh
 # Switch to power-saver when the screen turns off (bl_power != 0), and restore
 # the previous PowerProfiles profile when the screen turns back on (bl_power == 0).
+# u880-idle-bl blanks by writing brightness=0, and this pwm-backlight device keeps
+# bl_power at 0 whatever we write to it (checked 2026-12-03), so brightness is
+# checked too: off means bl_power != 0 OR brightness == 0.
 B=/sys/class/backlight/u880-backlight/bl_power
+BR=/sys/class/backlight/u880-backlight/brightness
 STATE=/run/u880-prev-power-profile
 DEST=org.freedesktop.UPower.PowerProfiles
 OBJ=/org/freedesktop/UPower/PowerProfiles
@@ -30,7 +34,7 @@ trap 'restore_if_saved; exit 0' INT TERM
 
 last=
 while :; do
-	if [ "$(cat "$B" 2>/dev/null)" = "0" ]; then
+	if [ "$(cat "$B" 2>/dev/null)" = "0" ] && [ "$(cat "$BR" 2>/dev/null)" != "0" ]; then
 		screen=on
 	else
 		screen=off
