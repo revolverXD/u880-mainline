@@ -1,0 +1,66 @@
+#!/bin/sh
+# U880: idle policy - dim the backlight, blank it, then suspend (u880-swayidle.service).
+# Timings come from that unit's Environment= lines (IDLE_DIM_MINUTES, IDLE_DPMS_MINUTES,
+# IDLE_SUSPEND_MINUTES); 0 or empty skips a stage.
+#
+# It runs as root on purpose: /sys/class/backlight/u880-backlight/brightness is root-only
+# (0644) and udev cannot fix that - a backlight device has no /dev node and no seat, so
+# MODE= and TAG+="uaccess" are both inert (checked 2026-12-03: udevadm test matches the
+# rule, the attribute mode stays 0644). Root reaches the session's Wayland socket anyway.
+#
+# It only acts in a denial session (deniald must be running): under Plasma, PowerDevil
+# and the u880-{autobrightness,power-follow-screen,touch-follow-screen} units keep full
+# control and this exits after 5 min without touching anything.
+#
+# denial's own idle handling stays off in ~/.config/denial/settings.json
+# (power.idleDpmsEnabled / power.idleSuspendEnabled = false) so this is the only owner:
+# swayidle restarts its timers on activity and its restore commands run on activity and
+# after a resume, which denial does not do after an input-less wake (18:55: "on for one
+# second, then off"). Blanking is backlight 0, not DPMS: DPMS is only reachable through
+# denial's private DENW socket, which is not always present, and
+# /sys/class/drm/card1-DSI-1/dpms is root-only with no dpms_force knob in this build.
+dim=${IDLE_DIM_MINUTES:-5}
+dpms=${IDLE_DPMS_MINUTES:-15}
+sus=${IDLE_SUSPEND_MINUTES:-30}
+BL=/usr/local/bin/u880-idle-bl
+command -v swayidle >/dev/null || { echo "swayidle missing" >&2; exit 1; }
+
+find_socket() {
+    pgrep -x deniald >/dev/null || return 1
+    for d in "${XDG_RUNTIME_DIR:-}" /run/user/*/; do
+        [ -n "$d" ] || continue
+        for w in wayland-1 wayland-0; do
+            [ -S "${d%/}/$w" ] || continue
+            XDG_RUNTIME_DIR=${d%/} WAYLAND_DISPLAY=$w
+            export XDG_RUNTIME_DIR WAYLAND_DISPLAY
+            return 0
+        done
+    done
+    return 1
+}
+i=0
+while [ $i -lt 60 ] && ! find_socket; do i=$((i + 1)); sleep 5; done
+find_socket || { echo "no denial Wayland socket under /run/user, not starting" >&2; exit 0; }
+
+set --
+# swayidle 1.9 grammar: timeout <sec> <cmd> [resume <cmd>]; commands run through a shell,
+# so a quoted multi-word command is one argument. Exactly ONE timeout is registered,
+# because denial reports idle once per idle period and only the first registered timeout
+# fires (tested: 5 s + 10 s in one client, and 5 s + 12 s in two clients).
+# u880-idle-bl dim therefore hands the later stages to u880-idle-chain, with the gaps
+# between the stages as its arguments. dim must be the first stage; IDLE_DIM_MINUTES=0
+# turns the whole policy off.
+set --
+if [ "$dim" -gt 0 ] 2>/dev/null; then
+    gap_blank=$(( dpms > dim ? (dpms - dim) * 60 : 86400 ))
+    gap_suspend=$(( sus > dpms ? (sus - dpms) * 60 : 86400 ))
+    set -- "$@" timeout $((dim * 60)) "$BL dim $gap_blank $gap_suspend" resume "$BL restore"
+fi
+# DRY_RUN=1 prints the command instead of running it (proves the timings and the socket lookup).
+[ "${DRY_RUN:-0}" = 1 ] && { echo "swayidle $*"; exit 0; }
+# -S is required when this runs as root: without it swayidle exits with
+# "Failed to find session" (it cannot pick a logind seat on its own), and -S seat0 is
+# also what makes after-resume work. seat0 is the only seat on this tablet.
+# IDLE_DEBUG=1 (drop-in) makes swayidle log every timeout registration and fire, which is
+# the only way to see whether the compositor sent an idle event at all.
+exec swayidle ${IDLE_DEBUG:+-d} -S seat0 "$@"

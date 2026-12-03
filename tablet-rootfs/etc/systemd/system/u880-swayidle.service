@@ -1,0 +1,14 @@
+[Unit]
+Description=U880: dim the backlight, blank it, then suspend when the session is idle
+Documentation=file:/usr/local/bin/u880-swayidle
+After=multi-user.target sddm.service
+
+[Service]
+# The only place to change the timings. 0 skips a stage.
+Environment=IDLE_DIM_MINUTES=5 IDLE_DPMS_MINUTES=15 IDLE_SUSPEND_MINUTES=30
+ExecStart=/usr/local/bin/u880-swayidle
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

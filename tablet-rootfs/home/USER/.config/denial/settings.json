@@ -44,7 +44,7 @@
       "windowOpacity": 0.4
     },
     "panelOpacity": 0.5,
-    "transparencyMode": "glass",
+    "transparencyMode": "blur",
     "unfocusedWindowOpacity": 1.0
   },
   "applicationEnvironment": {
@@ -126,7 +126,7 @@
     }
   },
   "power": {
-    "idleDpmsEnabled": true,
+    "idleDpmsEnabled": false,
     "idleDpmsTimeoutMinutes": 15,
     "idleLockEnabled": true,
     "idleLockTimeoutMinutes": 16,
@@ -135,7 +135,7 @@
     "powerButtonAction": "suspend",
     "suspendMode": "s2idle"
   },
-  "revision": 24,
+  "revision": 33,
   "rotationLock": {
     "enabled": false,
     "orientation": 0

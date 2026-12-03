@@ -1,0 +1,25 @@
+#!/bin/sh
+# U880: the later stages of the idle policy, after u880-idle-bl dim has dimmed the screen.
+#   u880-idle-chain <seconds_to_blank> <seconds_to_suspend>
+#
+# Why this exists instead of more swayidle timeouts: denial reports session idle only once
+# per idle period, so only the first registered timeout ever fires. Tested twice on the
+# tablet: swayidle 1.9.1 registered 5000 ms and 10000 ms in one client and only the 5000 ms
+# command ran, and with two separate swayidle clients (5 s and 12 s) still only the first ran.
+#
+# The cancel signal is the backlight save file: u880-idle-bl restore removes it when the user
+# comes back, so each stage checks for it and stops.
+S=/run/u880-bl
+[ -f "$S" ] || exit 0
+sleep "${1:-600}"
+[ -f "$S" ] || exit 0
+/usr/local/bin/u880-idle-bl off
+sleep "${2:-900}"
+[ -f "$S" ] || exit 0
+# Bring the backlight back before sleeping: the power key that wakes the tablet is not input,
+# so the compositor never reports activity and swayidle's "resume" command does not run.
+# Waking with the key only left a black screen at 20:08 (brightness 0, dpms On).
+/usr/local/bin/u880-idle-bl restore
+# systemctl, not loginctl: systemd 262 has no suspend verb in loginctl
+# ("Unknown command verb 'suspend'", rc=1), so stage 3 did nothing until now.
+systemctl suspend

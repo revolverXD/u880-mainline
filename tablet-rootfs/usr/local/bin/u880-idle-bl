@@ -1,0 +1,64 @@
+#!/bin/sh
+# U880: backlight states for the idle policy (u880-swayidle / u880-idle-chain call this).
+#   dim <gap_to_blank_s> <gap_to_suspend_s>  save the current brightness once, write
+#                                            max_brightness/8, and start u880-idle-chain
+#   off                                      save it too, then write 0 (panel black,
+#                                            display pipeline stays up)
+#   restore                                  write the saved value back, forget it,
+#                                            and stop any pending chain
+#
+# The saved value is in /run (not /run/user/$UID: this runs as root and root has no
+# /run/user/0 here), so a reboot cannot carry a stale value. /run/u880-bl doubles as the
+# "still idle" flag that u880-idle-chain checks before each stage.
+#
+# The touchscreen is deliberately NOT inhibited at "off" (u880-touch-follow-screen does that
+# for the DPMS/suspend path, ~95 mW): a tap must stay possible, because swayidle restores
+# the picture on activity. Nothing here touches DPMS - wlr-randr cannot reach denial's
+# outputs ("compositor doesn't support wlr-output-management-unstable-v1") and
+# /sys/class/drm/card1-DSI-1/dpms is root-only with no dpms_force in this kernel.
+B=/sys/class/backlight/u880-backlight
+S=/run/u880-bl
+C=/run/u880-bl-chain
+
+current() { cat "$B/brightness"; }
+max() { cat "$B/max_brightness"; }
+
+save() { [ -f "$S" ] || current > "$S"; }
+
+stop_chain() {
+    [ -f "$C" ] || return 0
+    p=$(cat "$C")
+    # Do not kill our own caller: u880-idle-chain stage 3 calls "restore", and killing the
+    # chain from inside it stopped the chain before it could suspend (seen 2026-12-03 20:09:
+    # backlight came back, no suspend, nothing in the journal).
+    [ "$p" = "$PPID" ] || kill "$p" 2>/dev/null
+    rm -f "$C"
+}
+
+case "$1" in
+    dim)
+        save
+        echo $(( $(max) / 8 )) > "$B/brightness"
+        stop_chain
+        /usr/local/bin/u880-idle-chain "${2:-600}" "${3:-900}" &
+        echo $! > "$C"
+        ;;
+    off)
+        save
+        echo 0 > "$B/brightness"
+        ;;
+    restore)
+        stop_chain
+        if [ -f "$S" ]; then
+            cat "$S" > "$B/brightness"
+            rm -f "$S"
+        fi
+        ;;
+    status)
+        echo "brightness=$(current) saved=$(cat "$S" 2>/dev/null) chain=$(cat "$C" 2>/dev/null)"
+        ;;
+    *)
+        echo "usage: $0 dim|off|restore|status" >&2
+        exit 2
+        ;;
+esac

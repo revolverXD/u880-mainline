@@ -116,3 +116,15 @@
 /usr/local/bin/steam-arm64-gs-1280
 /home/USER/.local/share/applications/steam-arm64-gs-1280.desktop
 /usr/share/feedbackd/themes/qcom,cliffs.json
+/usr/local/bin/u880-idle-bl
+/usr/local/bin/u880-idle-chain
+/usr/local/bin/u880-swayidle
+/etc/systemd/system/u880-swayidle.service
+/etc/tuned/ppd.conf
+/etc/tuned/profiles/u880-power-saver/tuned.conf
+/etc/tuned/profiles/u880-power-saver/script.sh
+/etc/tuned/profiles/u880-balanced/tuned.conf
+/etc/tuned/profiles/u880-balanced/script.sh
+/etc/tuned/profiles/u880-performance/tuned.conf
+/etc/tuned/profiles/u880-performance/script.sh
+/etc/systemd/system/u880-swayidle.service.d/debug.conf
