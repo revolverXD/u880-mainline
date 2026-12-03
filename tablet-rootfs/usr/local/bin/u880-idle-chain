@@ -10,12 +10,17 @@
 # The cancel signal is the backlight save file: u880-idle-bl restore removes it when the user
 # comes back, so each stage checks for it and stops.
 S=/run/u880-bl
+is_game_inhibited() {
+    systemd-inhibit --list --no-legend 2>/dev/null | grep -q 'u880-game-inhibit'
+}
 [ -f "$S" ] || exit 0
 sleep "${1:-600}"
 [ -f "$S" ] || exit 0
+is_game_inhibited && { /usr/local/bin/u880-idle-bl restore; exit 0; }
 /usr/local/bin/u880-idle-bl off
 sleep "${2:-900}"
 [ -f "$S" ] || exit 0
+is_game_inhibited && { /usr/local/bin/u880-idle-bl restore; exit 0; }
 # Bring the backlight back before sleeping: the power key that wakes the tablet is not input,
 # so the compositor never reports activity and swayidle's "resume" command does not run.
 # Waking with the key only left a black screen at 20:08 (brightness 0, dpms On).

@@ -1,6 +1,6 @@
 [Unit]
-Description=U880 Auto Speaker L/R Swap on Screen Rotation (KScreen -> PipeWire)
-After=pipewire.service wireplumber.service plasma-kwin_wayland.service
+Description=U880 Auto Speaker L/R Swap on Screen Rotation (KScreen/Denial -> PipeWire)
+After=pipewire.service wireplumber.service graphical-session.target plasma-kwin_wayland.service
 PartOf=graphical-session.target
 
 [Service]
@@ -10,4 +10,4 @@ Restart=on-failure
 RestartSec=3
 
 [Install]
-WantedBy=plasma-workspace.target
+WantedBy=graphical-session.target

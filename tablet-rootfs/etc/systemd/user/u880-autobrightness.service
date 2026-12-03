@@ -1,6 +1,6 @@
 [Unit]
-Description=U880 Ambient Light Auto-Brightness (iio-sensor-proxy -> PowerDevil)
-After=plasma-powerdevil.service
+Description=U880 Ambient Light Auto-Brightness (iio-sensor-proxy -> PowerDevil/logind)
+After=plasma-powerdevil.service graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
@@ -10,4 +10,4 @@ Restart=on-failure
 RestartSec=3
 
 [Install]
-WantedBy=plasma-workspace.target
+WantedBy=graphical-session.target

@@ -38,9 +38,9 @@ find_socket() {
     done
     return 1
 }
-i=0
-while [ $i -lt 60 ] && ! find_socket; do i=$((i + 1)); sleep 5; done
-find_socket || { echo "no denial Wayland socket under /run/user, not starting" >&2; exit 0; }
+# Wait quietly until a Denial session is active (survives Plasma -> Denial session switches
+# without ever touching Plasma).
+while ! find_socket; do sleep 10; done
 
 set --
 # swayidle 1.9 grammar: timeout <sec> <cmd> [resume <cmd>]; commands run through a shell,

@@ -25,6 +25,10 @@ max() { cat "$B/max_brightness"; }
 
 save() { [ -f "$S" ] || current > "$S"; }
 
+is_game_inhibited() {
+    systemd-inhibit --list --no-legend 2>/dev/null | grep -q 'u880-game-inhibit'
+}
+
 stop_chain() {
     [ -f "$C" ] || return 0
     p=$(cat "$C")
@@ -37,6 +41,7 @@ stop_chain() {
 
 case "$1" in
     dim)
+        is_game_inhibited && exit 0
         save
         echo $(( $(max) / 8 )) > "$B/brightness"
         stop_chain
@@ -44,6 +49,7 @@ case "$1" in
         echo $! > "$C"
         ;;
     off)
+        is_game_inhibited && exit 0
         save
         echo 0 > "$B/brightness"
         ;;

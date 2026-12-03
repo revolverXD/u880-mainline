@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Auto-swap PipeWire speaker L/R channels on screen rotation for U880.
 
-Watches display rotation via iio-sensor-proxy orientation events and KWin's
-kwinoutputconfig.json (zero idle polling), queries the actual active DSI-1
-rotation with `kscreen-doctor -o` (so rotation-lock is respected), and updates
-the PipeWire speaker sink `channelMap` between [FL, FR] and [FR, FL].
+Watches display rotation via iio-sensor-proxy orientation events and compositor
+output config files (kwinoutputconfig.json on Plasma, outputs.conf on Denial;
+zero idle polling), queries the actual active DSI-1 rotation (via
+`denialctl --json outputs` on Denial or `kscreen-doctor -o` on Plasma, so
+rotation-lock is respected), and updates the PipeWire speaker sink `channelMap`
+between [FL, FR] and [FR, FL].
 """
 
 import json
@@ -27,7 +29,48 @@ SENSOR_IFACE = "net.hadess.SensorProxy"
 SWAP_ROTATIONS = {4, 8}
 
 
-def get_dsi_rotation() -> int | None:
+DENIAL_TRANSFORM_MAP = {
+    "normal": 1,
+    "0": 1,
+    "90": 2,
+    "180": 4,
+    "270": 8,
+    "flipped": 1,
+    "flipped-90": 2,
+    "flipped-180": 4,
+    "flipped-270": 8,
+}
+
+
+def denial_socket_exists() -> bool:
+    sock = os.environ.get("DENIAL_SOCKET")
+    if sock and os.path.exists(sock):
+        return True
+    rdir = os.environ.get("XDG_RUNTIME_DIR")
+    return bool(rdir and os.path.exists(os.path.join(rdir, "denial", "control.sock")))
+
+
+def get_dsi_rotation_denial() -> int | None:
+    try:
+        out = subprocess.check_output(
+            ["denialctl", "--json", "outputs"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        data = json.loads(out)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as e:
+        print(f"u880-speaker-rotate: denialctl failed: {e}", file=sys.stderr, flush=True)
+        return None
+
+    for o in data.get("outputs", []):
+        if o.get("name") == "DSI-1":
+            tr = str(o.get("transform", "")).strip().lower()
+            return DENIAL_TRANSFORM_MAP.get(tr)
+    return None
+
+
+def get_dsi_rotation_kscreen() -> int | None:
     try:
         out = subprocess.check_output(
             ["kscreen-doctor", "-o"],
@@ -49,6 +92,14 @@ def get_dsi_rotation() -> int | None:
             if m:
                 return int(m.group(1))
     return None
+
+
+def get_dsi_rotation() -> int | None:
+    if denial_socket_exists():
+        rot = get_dsi_rotation_denial()
+        if rot is not None:
+            return rot
+    return get_dsi_rotation_kscreen()
 
 
 def find_speaker_sink() -> tuple[int, list[str]] | None:
@@ -115,15 +166,16 @@ class SpeakerRotator:
             self._on_sensor_props,
         )
 
-        # Also watch KWin's output config file for manual rotation changes.
-        cfg_path = os.path.expanduser("~/.config/kwinoutputconfig.json")
-        self.cfg_file = Gio.File.new_for_path(cfg_path)
-        try:
-            self.monitor = self.cfg_file.monitor_file(Gio.FileMonitorFlags.NONE, None)
-            self.monitor.connect("changed", self._on_file_changed)
-        except GLib.Error as e:
-            print(f"u880-speaker-rotate: file monitor warning: {e}", file=sys.stderr, flush=True)
-            self.monitor = None
+        # Also watch compositor output config files for manual rotation changes.
+        self.monitors = []
+        for rel in ("~/.config/kwinoutputconfig.json", "~/.config/denial/outputs.conf"):
+            cfg_file = Gio.File.new_for_path(os.path.expanduser(rel))
+            try:
+                mon = cfg_file.monitor_file(Gio.FileMonitorFlags.NONE, None)
+                mon.connect("changed", self._on_file_changed)
+                self.monitors.append((cfg_file, mon))
+            except GLib.Error as e:
+                print(f"u880-speaker-rotate: file monitor warning ({rel}): {e}", file=sys.stderr, flush=True)
 
         # Initial sync after PipeWire + KWin settle.
         self._schedule_sync(1500)
