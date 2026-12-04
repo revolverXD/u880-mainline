@@ -138,3 +138,7 @@
 /etc/udev/rules.d/90-u880-usb-gadget-recover.rules
 /etc/systemd/system/u880-usb-gadget-recover.service
 /home/USER/.config/MangoHud/MangoHud.conf
+/etc/pipewire/pipewire.conf.d/50-u880-speaker-eq.conf
+/etc/wireplumber/wireplumber.conf.d/52-u880-audio-defaults.conf
+/usr/local/bin/u880-dp-audio
+/etc/systemd/user/u880-dp-audio.service

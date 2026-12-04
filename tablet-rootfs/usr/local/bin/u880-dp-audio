@@ -1,0 +1,63 @@
+#!/bin/sh
+# U880: automatically switch Built-in Audio between HiFi (Speakers/Mic) and HDMI (DisplayPort)
+# when a USB-C DisplayPort monitor/glasses connects or disconnects (Issue #5).
+# Event-driven via udevadm monitor (zero idle polling); works on both Plasma Mobile and DenialWM.
+CARD="alsa_card.platform-sound"
+DP_STATUS="/sys/class/drm/card1-DP-1/status"
+
+log() {
+	logger -t u880-dp-audio "$*"
+}
+
+active_profile() {
+	pactl list cards 2>/dev/null | awk -v c="$CARD" '
+		$0 ~ "Name: " c { f=1 }
+		f && /Active Profile:/ { print $3; exit }
+	'
+}
+
+has_hdmi_profile() {
+	pactl list cards 2>/dev/null | awk -v c="$CARD" '
+		$0 ~ "Name: " c { f=1 }
+		f && /Profiles:/ { p=1; next }
+		f && p && /^[[:space:]]+HDMI:/ && /available: yes/ { ok=1; exit }
+		f && p && /Active Profile:/ { exit }
+		END { exit !ok }
+	'
+}
+
+sync_profile() {
+	[ -r "$DP_STATUS" ] || return 0
+	st=$(cat "$DP_STATUS" 2>/dev/null)
+	cur=$(active_profile)
+	if [ "$st" = "connected" ]; then
+		# Give DP0 Jack + ACP a moment to expose the HDMI verb after hot-plug.
+		i=0
+		while [ $i -lt 5 ]; do
+			if has_hdmi_profile; then
+				if [ "$cur" != "HDMI" ]; then
+					pactl set-card-profile "$CARD" HDMI 2>/dev/null && log "DP connected -> switched $CARD to HDMI"
+				fi
+				return 0
+			fi
+			i=$((i + 1))
+			sleep 1
+		done
+	else
+		if [ "$cur" = "HDMI" ]; then
+			pactl set-card-profile "$CARD" HiFi 2>/dev/null && log "DP disconnected -> switched $CARD to HiFi"
+		fi
+	fi
+}
+
+# Sync once on session startup (e.g. booted with DP attached)
+sync_profile
+
+# React to DRM connector hot-plug events with zero polling
+udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while read -r line; do
+	case "$line" in
+		*"change"*"card1"*)
+			sync_profile
+			;;
+	esac
+done
