@@ -1,0 +1,27 @@
+diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
+index ceedb3a..9486099 100644
+--- a/src/plasmacameramanager.cpp
++++ b/src/plasmacameramanager.cpp
+@@ -508,7 +508,12 @@ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+     // Do software rotation
+     // From testing, most drivers don't seem to implement hardware orientation correctly (CameraConfiguration::orientation),
+     // it either isn't supported or just crashes. So we will just use software rotation for best hardware compatibility.
+-    switch (m_plasmaCamera->softwareRotationDegrees()) {
++    int baseRot = m_plasmaCamera->softwareRotationDegrees();
++    int devRot = static_cast<int>(m_orientationSensorDegrees);
++    int vfRot = m_plasmaCamera->mirrorOutput()
++        ? ((baseRot - devRot) % 360 + 360) % 360
++        : ((baseRot + devRot) % 360 + 360) % 360;
++    switch (vfRot) {
+     case 0:
+         break;
+     case 90:
+@@ -664,7 +669,7 @@ void PlasmaCameraManager::updateFromOrientationSensor()
+     case QOrientationReading::Orientation::FaceDown:
+     case QOrientationReading::Orientation::Undefined:
+     default:
+-        m_orientationSensorDegrees = 0.0f;
++        // Keep last valid orientation when laid flat on a table
+         break;
+     }
+ }
