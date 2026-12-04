@@ -15338,7 +15338,19 @@
  MODULE_DEVICE_TABLE(of, nb7vpq904m_of_table);
 --- a/drivers/usb/typec/mux/wcd939x-usbss.c
 +++ b/drivers/usb/typec/mux/wcd939x-usbss.c
-@@ -562,6 +562,18 @@
+@@ -252,9 +252,10 @@
+ 		enable_usb = true;
+ 	} else if (usbss->svid) {
+ 		switch (usbss->mode) {
+-		/* DP Only */
++		/* DP Only (4-lane DP still carries USB 2.0 D+/D-, e.g. XREAL One UAC) */
+ 		case TYPEC_DP_STATE_C:
+ 		case TYPEC_DP_STATE_E:
++			enable_usb = true;
+ 			enable_dp = true;
+ 			break;
+ 
+@@ -562,6 +563,18 @@
  
  	mutex_lock(&usbss->lock);
  
