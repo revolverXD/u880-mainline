@@ -117883,3 +117883,33 @@
 +{ 0xC0360006, -EIO, "STATUS_IPSEC_INTEGRITY_CHECK_FAILED" },
 +{ 0xC0360007, -EIO, "STATUS_IPSEC_CLEAR_TEXT_DROP" },
 +{ 0xC05D0000, -EIO, "STATUS_SMB_NO_PREAUTH_INTEGRITY_HASH_OVERLAP" },
+--- a/net/bluetooth/hci_sync.c
++++ b/net/bluetooth/hci_sync.c
+@@ -1495,9 +1495,12 @@
+ 	/* If the "connectable" instance flag was not set, then choose between
+ 	 * ADV_IND and ADV_NONCONN_IND based on the global connectable setting.
++	 * Periodic advertising (e.g. Auracast BIS) MUST be non-connectable and
++	 * non-scannable per Bluetooth Core Spec Vol 4, Part E, §7.8.61.
+ 	 */
+-	connectable = (flags & MGMT_ADV_FLAG_CONNECTABLE) ||
+-		      mgmt_get_connectable(hdev);
++	connectable = !(adv && adv->periodic) &&
++		      ((flags & MGMT_ADV_FLAG_CONNECTABLE) ||
++		       mgmt_get_connectable(hdev));
+ 
+ 	if (!is_advertising_allowed(hdev, connectable)) {
+ 		if (instance)
+@@ -1533,9 +1536,11 @@
+ 		cp.sid = 0x00;
+ 	}
+ 
+-	secondary_adv = (flags & MGMT_ADV_FLAG_SEC_MASK);
++	secondary_adv = (flags & MGMT_ADV_FLAG_SEC_MASK) || (adv && adv->periodic);
+ 
+-	if (connectable) {
++	if (adv && adv->periodic) {
++		cp.evt_properties = cpu_to_le16(LE_EXT_ADV_NON_CONN_IND);
++	} else if (connectable) {
+ 		if (secondary_adv)
+ 			cp.evt_properties = cpu_to_le16(LE_EXT_ADV_CONN_IND);
+ 		else
