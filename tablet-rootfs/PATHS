@@ -131,3 +131,9 @@
 /etc/tmpfiles.d/u880-pm-debug.conf
 /etc/wireplumber/wireplumber.conf.d/51-u880-bluez-le-audio.conf
 /etc/UPower/UPower.conf.d/10-u880-low-battery.conf
+/usr/share/libcamera/ipa/simple/ov13b10.yaml
+/usr/share/libcamera/ipa/simple/gc05a2.yaml
+/usr/local/bin/u880-net-resume
+/usr/lib/systemd/system-sleep/u880-net-resume
+/etc/udev/rules.d/90-u880-usb-gadget-recover.rules
+/etc/systemd/system/u880-usb-gadget-recover.service

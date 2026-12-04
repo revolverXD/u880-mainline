@@ -11614,7 +11614,7 @@
  	{ .compatible = "qcom,sm8550-camss", .data = &sm8550_resources },
  	{ .compatible = "qcom,sm8650-camss", .data = &sm8650_resources },
  	{ .compatible = "qcom,x1e80100-camss", .data = &x1e80100_resources },
-@@ -5849,12 +5865,41 @@
+@@ -5849,6 +5865,29 @@
  #endif
  }
  
@@ -11624,7 +11624,7 @@
 +	/*
 +	 * U880 (SM7675): voting the MM0 (hf_mnoc) BCM while the display panel
 +	 * is powered off (DPMS Off) times out in apps_rsc and triggers
-+	 * BUG_ON(busy) in rpmh-uke-rsc. Refuse camera start/resume cleanly
++	 * BUG_ON(busy) in rpmh-uke-rsc. Refuse camera start cleanly
 +	 * until the display is back on.
 +	 */
 +	if (of_device_is_compatible(dev->of_node, "qcom,sm7675-camss")) {
@@ -11644,18 +11644,6 @@
  static int __maybe_unused camss_runtime_resume(struct device *dev)
  {
  	struct camss *camss = dev_get_drvdata(dev);
- 	const struct resources_icc *icc_res = camss->res->icc_res;
- 	int i;
- 	int ret;
-+
-+	if (camss_display_is_off(dev)) {
-+		dev_warn_ratelimited(dev,
-+			"refusing camera resume while display is off (avoids MM0 RPMh wedge)\n");
-+		return -EBUSY;
-+	}
- 
- #if IS_ENABLED(CONFIG_PM_CLK)
- 	ret = pm_clk_resume(dev);
 --- a/drivers/media/platform/qcom/camss/camss-video.c
 +++ b/drivers/media/platform/qcom/camss/camss-video.c
 @@ -257,6 +257,13 @@

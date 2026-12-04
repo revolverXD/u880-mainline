@@ -1,0 +1,106 @@
+#!/bin/sh
+# U880: recover Wi-Fi (wlan0) and USB gadget (a600000.ssusb) reachability after s2idle wake,
+# screen wake, or post-wake Type-C hot-plug (Issue #34).
+# Usage: u880-net-resume [--all | --usb-only | --wifi-only | --wifi-announce]
+MODE="${1:---all}"
+
+log() {
+	logger -t u880-net-resume "$*"
+}
+
+recover_usb() {
+	# Wait briefly for UCSI / pmic_glink_altmode / dwc3 to settle.
+	sleep 2
+	[ -d /sys/class/typec/port0/port0-partner ] || [ -d /sys/class/typec/port0-partner ] || return 0
+	grep -q '\[device\]' /sys/class/typec/port0/data_role 2>/dev/null || return 0
+	for u in /sys/class/udc/*; do
+		[ -e "$u/soft_connect" ] || continue
+		st=$(cat "$u/state" 2>/dev/null)
+		case "$st" in
+			"not attached"|suspended)
+				log "usb: $(basename "$u") state='$st' in device mode; toggling soft_connect"
+				echo disconnect > "$u/soft_connect" 2>/dev/null || true
+				sleep 1
+				echo connect > "$u/soft_connect" 2>/dev/null || true
+				log "usb: $(basename "$u") after soft_connect: state='$(cat "$u/state" 2>/dev/null)' speed='$(cat "$u/current_speed" 2>/dev/null)'"
+				;;
+		esac
+	done
+}
+
+wifi_ip() {
+	ip -4 -o addr show dev wlan0 scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1
+}
+
+wifi_gw() {
+	ip -4 route show dev wlan0 default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="via"){print $(i+1); exit}}'
+}
+
+wifi_announce_and_check() {
+	[ -d /sys/class/net/wlan0 ] || return 0
+	iw dev wlan0 set power_save off 2>/dev/null || true
+	ip=$(wifi_ip)
+	[ -n "$ip" ] || return 1
+	if command -v arping >/dev/null 2>&1; then
+		arping -U -c 2 -w 1 -I wlan0 "$ip" >/dev/null 2>&1 || true
+	fi
+	gw=$(wifi_gw)
+	[ -n "$gw" ] || return 0
+	if ping -c 1 -W 2 -I wlan0 "$gw" >/dev/null 2>&1; then
+		return 0
+	fi
+	# Retry once before cycling wlan0
+	sleep 2
+	if ping -c 1 -W 2 -I wlan0 "$gw" >/dev/null 2>&1; then
+		return 0
+	fi
+	log "wifi: wlan0 ($ip) cannot reach gateway $gw; cycling wlan0 via nmcli"
+	nmcli dev disconnect wlan0 >/dev/null 2>&1 || true
+	sleep 1
+	nmcli dev connect wlan0 >/dev/null 2>&1 || true
+	iw dev wlan0 set power_save off 2>/dev/null || true
+	ip=$(wifi_ip)
+	if [ -n "$ip" ] && command -v arping >/dev/null 2>&1; then
+		arping -U -c 2 -w 1 -I wlan0 "$ip" >/dev/null 2>&1 || true
+	fi
+}
+
+recover_wifi() {
+	[ -d /sys/class/net/wlan0 ] || return 0
+	[ "$(nmcli -t -f WIFI general 2>/dev/null)" = "enabled" ] || return 0
+
+	# Wait up to 15 s for NetworkManager to finish reassociating + DHCP after s2idle.
+	i=0
+	while [ $i -lt 15 ]; do
+		ip=$(wifi_ip)
+		[ -n "$ip" ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+
+	if [ -z "$(wifi_ip)" ]; then
+		log "wifi: wlan0 has no IPv4 15 s after resume; nudging nmcli dev connect wlan0"
+		nmcli dev connect wlan0 >/dev/null 2>&1 || true
+		sleep 3
+	fi
+
+	wifi_announce_and_check
+}
+
+case "$MODE" in
+	--usb-only)
+		recover_usb
+		;;
+	--wifi-only)
+		recover_wifi
+		;;
+	--wifi-announce)
+		wifi_announce_and_check
+		;;
+	--all|*)
+		recover_usb &
+		recover_wifi
+		wait
+		;;
+esac
+exit 0

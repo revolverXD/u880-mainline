@@ -1,0 +1,9 @@
+#!/bin/sh
+# U880: schedule post-s2idle Wi-Fi + USB gadget reachability recovery (Issue #34).
+# Scheduled via systemd-run so suspend.target finishes cleanly without blocking systemd-sleep.
+[ "$1" = post ] || exit 0
+case "$2" in
+	suspend|hybrid-sleep|suspend-then-hibernate) ;;
+	*) exit 0 ;;
+esac
+systemd-run --quiet --on-active=2s --unit=u880-net-resume /usr/local/bin/u880-net-resume

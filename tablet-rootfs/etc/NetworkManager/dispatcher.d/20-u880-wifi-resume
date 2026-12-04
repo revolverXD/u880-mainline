@@ -12,4 +12,7 @@ IP="${IP4_ADDRESS_0%%/*}"
 if [ -n "$IP" ] && command -v arping >/dev/null 2>&1; then
   arping -U -c 2 -w 1 -I wlan0 "$IP" >/dev/null 2>&1 || true
 fi
+if [ -n "$IP4_GATEWAY" ]; then
+  ping -c 1 -W 1 -I wlan0 "$IP4_GATEWAY" >/dev/null 2>&1 || true
+fi
 exit 0

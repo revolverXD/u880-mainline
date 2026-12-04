@@ -49,6 +49,9 @@ while :; do
 			fi
 		else
 			restore_if_saved
+			if [ "$last" = "off" ] && [ -x /usr/local/bin/u880-net-resume ]; then
+				/usr/local/bin/u880-net-resume --wifi-announce >/dev/null 2>&1 &
+			fi
 		fi
 		last=$screen
 	fi

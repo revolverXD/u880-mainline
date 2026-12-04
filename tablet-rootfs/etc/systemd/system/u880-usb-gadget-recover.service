@@ -1,0 +1,6 @@
+[Unit]
+Description=U880: recover USB gadget if UDC is stuck unattached in device mode
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/u880-net-resume --usb-only
