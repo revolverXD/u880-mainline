@@ -19094,7 +19094,10 @@
  		switch (state->mode) {
  		/* DP Only */
  		case TYPEC_DP_STATE_C:
-@@ -5150,22 +5633,46 @@
+@@ -5149,23 +5632,49 @@
+ 		case TYPEC_DP_STATE_F:
++			new_mode = QMPPHY_MODE_USB3DP;
++			break;
  
  		/* Safe fallback...*/
  		default:
