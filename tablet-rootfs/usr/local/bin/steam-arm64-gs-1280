@@ -1,6 +1,16 @@
 #!/bin/sh
 # Native ARM64 Steam inside gamescope at 1280x800 (output and game resolution; the compositor scales it up). Extra arguments go to steam.
+# Set U880_NO_HUD=1 to launch without --mangoapp. Toggle HUD live with Right Shift + F12.
 [ "$(stat -c %u "$XDG_RUNTIME_DIR" 2>/dev/null)" = "$(id -u)" ] || export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
-exec gamescope -f -W 1280 -H 800 -w 1280 -h 800 -- /usr/local/bin/steam-arm64 -no-cef-sandbox -noverifyfiles "$@"
+STATS="$XDG_RUNTIME_DIR/gamescope-stats.log"
+: > "$STATS"
+cat > "$XDG_RUNTIME_DIR/u880-game-session" <<EOF
+launcher=steam-arm64-gs-1280
+resolution=1280x800
+stats_path=$STATS
+EOF
+HUD_FLAG="--mangoapp"
+[ "${U880_NO_HUD:-0}" = "1" ] && HUD_FLAG=""
+exec gamescope -f -W 1280 -H 800 -w 1280 -h 800 -T "$STATS" $HUD_FLAG -- /usr/local/bin/steam-arm64 -no-cef-sandbox -noverifyfiles "$@"

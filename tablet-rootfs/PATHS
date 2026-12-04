@@ -137,3 +137,4 @@
 /usr/lib/systemd/system-sleep/u880-net-resume
 /etc/udev/rules.d/90-u880-usb-gadget-recover.rules
 /etc/systemd/system/u880-usb-gadget-recover.service
+/home/USER/.config/MangoHud/MangoHud.conf
