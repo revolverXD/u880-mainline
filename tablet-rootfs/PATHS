@@ -143,3 +143,4 @@
 /usr/local/bin/u880-dp-audio
 /etc/systemd/user/u880-dp-audio.service
 /etc/systemd/system/u880-hall-lid.service
+/etc/systemd/system/u880-gyro.service
