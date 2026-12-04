@@ -20,23 +20,23 @@ Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result o
 
 | Area | Status |
 |---|---|
-| CPU, cpufreq, cpuidle, thermal (DT cooling maps + userspace guard) | works |
-| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, KDE System Monitor plugin in `tools/adreno-stats/`) | works (non-fatal page-fault messages in games) |
-| Display: native DPU + dual DSI, DSC, UBWC, 144/120/90/60 Hz, DPMS, backlight, auto-brightness | works (the MDSS power-domain wedge is fixed; touch reports are best at 144 Hz) |
+| CPU, cpufreq, cpuidle, thermal (DT cooling maps + userspace guard) | works (smoothed 1.5 s slope in `u880-thermal-guard`, no false throttling) |
+| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, KDE System Monitor plugin in `tools/adreno-stats/`) | works (0 GPU/SMMU/DPU faults across 12 boots and sustained Borderlands 2 runs at 950 MHz / 83% busy on Mesa 26.3.1) |
+| Display: native DPU + dual DSI, DSC, UBWC, 144/120/90/60 Hz, DPMS, backlight, auto-brightness | works (both Plasma Mobile and DenialWM; touch reports are best at 144 Hz) |
 | Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ + pressure/major axes since 2026-11-27; `drm_panel_follower` + `iovcc-supply` + deep sleep / ESD filtering since 2026-12-02: 0 idle IRQs/s and 0 I2C errors across boot, DPMS screen off/on, and `s2idle`); the numbers that follow predate those changes: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
-| Wi-Fi 6 (ath11k WCN6750) | works (incl. bounded Wi-Fi Direct P2P concurrency and automatic inbound reachability after `s2idle`) |
-| Bluetooth 5.4 (A2DP incl. LDAC, HID, BLE central and peripheral, factory address) | works; LE Audio untested |
-| Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation), DisplayPort audio, PipeWire | works |
+| Wi-Fi 6 (ath11k WCN6750) | works (incl. bounded Wi-Fi Direct P2P concurrency and automatic post-`s2idle` reachability via `u880-net-resume` + `20-u880-wifi-resume`) |
+| Bluetooth 5.4 (A2DP incl. LDAC, LE Audio unicast BAP/CIS LC3, HID, BLE central and peripheral, factory address) | works (LE Audio unicast LC3 verified on Sony HEADPHONES1 with `CONFIG_BT_LE=y` + `51-u880-bluez-le-audio.conf`; Auracast BIS broadcast blocked on WCN6750 `0x203e` `-22`) |
+| Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation, PipeWire smart-filter EQ), DisplayPort audio auto-switch (`u880-dp-audio`), PipeWire | works (verified across `s2idle`, safe 40% default volume for new devices) |
 | USB-C to 3.5 mm audio dongle | works if the dongle is **active** (own codec: enumerated as a USB sound card in about 1 s, and the default output follows the plug and the unplug). A **passive/analog** adapter does nothing (F66) |
 | microSD (UHS-I slot) | works: a SanDisk SN512 runs SDR104 - 85 MB/s read, 60 MB/s write, flat over 4 GiB, unchanged under CPU load, 0 controller errors (F47 update). Two older cards fail the 200 MHz tuning and need `sdhci-caps-mask`, which caps every card. Survives `s2idle`: the device, the mount and the data come back with 0 controller errors (F47) |
 | Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works (default PipeWire source in Plasma Mobile, verified before and after `s2idle`) |
 | Sensors: accelerometer, ambient light, gyroscope, compass via ADSP | works (all through `libssc`/`hexagonrpcd`; the gyroscope is readable at about 21 Hz but has no consumer API - `iio-sensor-proxy` upstream has no gyroscope interface, F67; a ROHM `bu52053nvx` Hall Effect sensor is also present on ADSP SSC but not yet exposed in upstream `libssc`) |
-| USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works (role switching, DP alt-mode teardown recovery, cold-boot gadget recovery, and `s2idle` gadget resume verified) |
-| Battery gauge and charging (via ADSP, PMIC GLINK) | works |
+| USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works (role switching, DP alt-mode teardown recovery, cold-boot retrain, and post-`s2idle` hot-plug gadget recovery via `u880-net-resume` + `90-u880-usb-gadget-recover.rules` verified) |
+| Battery gauge, charging, and low-battery shutdown (via ADSP, PMIC GLINK, UPower) | works (clean UPower `PowerOff` at 3% via `10-u880-low-battery.conf` verified from 63% to 3% with zero brownout) |
 | Suspend: s2idle (power key), deep suspend | works (~0.16–0.19 W / ~40–47 mA in 7 h real-world desktop `s2idle` with `NOIGNORE=1` + IFPC, 0 spurious wakeups; SoC deep states not reached) |
 | Vibration motor | works, **felt** (2026-11-27: labelled pulses over `org.sigxcpu.Feedback.Haptic.Vibrate` and typing on the on-screen keyboard all felt; `feedbackd` on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`). Event-based feedback works too, but only with `tablet-rootfs/usr/share/feedbackd/themes/qcom,cliffs.json` - the stock `default` patterns are 7-12 ms LRA timings an ERM does not feel; the four tuned events were felt and judged ok (2026-11-28, `scripts/haptic-test.sh`) |
-| Steam ARM64 + Proton Experimental ARM64 (games run) | works |
-| Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps); **never start a camera with the screen off**: it wedges the RPMh `apps_rsc` until a forced reboot; libcamera tuning and a landscape viewfinder quirk open |
+| Steam ARM64 + Proton Experimental ARM64 + MangoHud (`gamescope --mangoapp`) | works (native aarch64 MangoHud v0.8.1 FPS/frame-time overlay built via `scripts/build-mangohud-tablet.sh` + `patches/u880/mangohud-0001-gcc16-sstream.patch`, wired into `steam-arm64-gs` / `steam-arm64-gs-1280` and `scripts/game-profile.sh`) |
+| Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps; screen-off streaming refused cleanly in `qcom-camss`, landscape viewfinder orientation fixed via `patches/u880/plasma-camera-0001-viewfinder-screen-rotation.patch`, 35%-damped SoftISP CCM tuning in `ov13b10.yaml`/`gc05a2.yaml`) |
 | Video: hardware H.264/HEVC encode and H.264/HEVC/VP9/AV1 decode (qcom-iris) | works (1080p60 H.264 decode 285 fps) |
 | Compute DSP (CDSP) + FastRPC, hardware TRNG (`qcom-rng`) | works; the QCE crypto engine is deliberately not enabled (upstream marks it BROKEN; the CPU's ARMv8 crypto is faster) |
 | DDR/LLCC bandwidth scaling (icc-bwmon) | works |
