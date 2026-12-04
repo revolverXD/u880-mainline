@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# On-demand Auracast (Bluetooth LE Audio BIS broadcast) toggle for U880.
+# Keeps PipeWire/BlueZ broadcast sink completely absent when off.
+set -euo pipefail
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d"
+CONF_FILE="$CONF_DIR/99-u880-auracast.conf"
+
+usage() {
+    cat <<'EOF'
+Usage: u880-auracast <start|stop|status> [options]
+
+Commands:
+  start [--name "U880 Auracast"] [--preset 48_2_1] [--code <passphrase>]
+      Enable the on-demand Auracast (LC3 stereo BIS) PipeWire sink.
+  stop
+      Disable Auracast, remove the broadcast sink, and restore default audio.
+  status
+      Show whether Auracast broadcast mode is currently enabled.
+EOF
+}
+
+restart_wireplumber() {
+    systemctl --user restart wireplumber.service
+}
+
+cmd_start() {
+    local name="U880 Auracast"
+    local preset="48_2_1"
+    local code=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --name)
+                name="${2:?--name requires a value}"
+                shift 2
+                ;;
+            --preset)
+                preset="${2:?--preset requires a value (e.g. 48_2_1)}"
+                shift 2
+                ;;
+            --code)
+                code="${2:?--code requires a passphrase}"
+                shift 2
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "Unknown option: $1" >&2
+                usage >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    mkdir -p "$CONF_DIR"
+    if [[ -n "$code" ]]; then
+        cat > "$CONF_FILE" <<EOF
+# Temporary on-demand Auracast broadcast sink (managed by u880-auracast).
+monitor.bluez.properties = {
+  bluez5.bcast_source.config = [
+    {
+      broadcast_code = "$code"
+      encryption = true
+      sync_factor = 2
+      bis = [
+        {
+          qos_preset = "$preset"
+          audio_channel_allocation = 3
+        }
+      ]
+    }
+  ]
+}
+
+monitor.bluez.rules = [
+  {
+    matches = [
+      { device.name = "~bluez_card\\\\.00_00_00_00_00_00\\\\..*" }
+    ]
+    actions = {
+      update-props = {
+        device.description = "$name"
+        device.nick = "$name"
+      }
+    }
+  }
+  {
+    matches = [
+      { node.name = "~bluez_output\\\\.00_00_00_00_00_00\\\\..*" }
+    ]
+    actions = {
+      update-props = {
+        node.description = "$name"
+        node.nick = "$name"
+      }
+    }
+  }
+]
+EOF
+    else
+        cat > "$CONF_FILE" <<EOF
+# Temporary on-demand Auracast broadcast sink (managed by u880-auracast).
+monitor.bluez.properties = {
+  bluez5.bcast_source.config = [
+    {
+      encryption = false
+      sync_factor = 2
+      bis = [
+        {
+          qos_preset = "$preset"
+          audio_channel_allocation = 3
+        }
+      ]
+    }
+  ]
+}
+
+monitor.bluez.rules = [
+  {
+    matches = [
+      { device.name = "~bluez_card\\\\.00_00_00_00_00_00\\\\..*" }
+    ]
+    actions = {
+      update-props = {
+        device.description = "$name"
+        device.nick = "$name"
+      }
+    }
+  }
+  {
+    matches = [
+      { node.name = "~bluez_output\\\\.00_00_00_00_00_00\\\\..*" }
+    ]
+    actions = {
+      update-props = {
+        node.description = "$name"
+        node.nick = "$name"
+      }
+    }
+  }
+]
+EOF
+    fi
+
+    restart_wireplumber
+    echo "Auracast enabled (name=$name, preset=$preset, encrypted=$([[ -n "$code" ]] && echo yes || echo no))."
+    echo "Play audio to start broadcasting; run 'u880-auracast stop' when done."
+}
+
+cmd_stop() {
+    if [[ -f "$CONF_FILE" ]]; then
+        rm -f "$CONF_FILE"
+        restart_wireplumber
+        echo "Auracast disabled and broadcast sink removed."
+    else
+        echo "Auracast is already disabled."
+    fi
+}
+
+cmd_status() {
+    if [[ -f "$CONF_FILE" ]]; then
+        echo "Auracast: ON ($CONF_FILE)"
+    else
+        echo "Auracast: OFF"
+    fi
+    if command -v wpctl >/dev/null 2>&1; then
+        wpctl status | awk '/Sinks:/{flag=1} /Sources:/{flag=0} flag'
+    fi
+}
+
+case "${1:-}" in
+    start)
+        shift
+        cmd_start "$@"
+        ;;
+    stop)
+        cmd_stop
+        ;;
+    status)
+        cmd_status
+        ;;
+    -h|--help|"")
+        usage
+        exit 0
+        ;;
+    *)
+        echo "Unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

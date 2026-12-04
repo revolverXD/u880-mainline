@@ -1,0 +1,9 @@
+[Unit]
+Description=U880 on-demand Auracast (LE Audio BIS) broadcast sink
+After=pipewire.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/u880-auracast start
+ExecStop=/usr/local/bin/u880-auracast stop
