@@ -9,18 +9,24 @@ log() {
 }
 
 recover_usb() {
-	# Wait briefly for UCSI / pmic_glink_altmode / dwc3 to settle.
-	sleep 2
+	# Wait 5 s so USB-PD Data Role Swap (DEVICE -> HOST on docks/hubs) settles
+	# completely before checking UDC state; toggling soft_connect mid-role-swap
+	# can hard-reset the SoC.
+	sleep 5
 	[ -d /sys/class/typec/port0/port0-partner ] || [ -d /sys/class/typec/port0-partner ] || return 0
+	[ "$(cat /sys/class/drm/card1-DP-1/status 2>/dev/null)" = "connected" ] && return 0
 	grep -q '\[device\]' /sys/class/typec/port0/data_role 2>/dev/null || return 0
+	grep -q '\[sink\]' /sys/class/typec/port0/power_role 2>/dev/null || return 0
 	for u in /sys/class/udc/*; do
 		[ -e "$u/soft_connect" ] || continue
 		st=$(cat "$u/state" 2>/dev/null)
 		case "$st" in
 			"not attached"|suspended)
-				log "usb: $(basename "$u") state='$st' in device mode; toggling soft_connect"
+				log "usb: $(basename "$u") state='$st' in device/sink mode; toggling soft_connect"
 				echo disconnect > "$u/soft_connect" 2>/dev/null || true
 				sleep 1
+				# Re-check role before reconnecting in case a PD swap started
+				grep -q '\[device\]' /sys/class/typec/port0/data_role 2>/dev/null || return 0
 				echo connect > "$u/soft_connect" 2>/dev/null || true
 				log "usb: $(basename "$u") after soft_connect: state='$(cat "$u/state" 2>/dev/null)' speed='$(cat "$u/current_speed" 2>/dev/null)'"
 				;;
