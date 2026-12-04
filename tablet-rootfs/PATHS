@@ -130,3 +130,4 @@
 /etc/systemd/system/u880-swayidle.service.d/debug.conf
 /etc/tmpfiles.d/u880-pm-debug.conf
 /etc/wireplumber/wireplumber.conf.d/51-u880-bluez-le-audio.conf
+/etc/UPower/UPower.conf.d/10-u880-low-battery.conf

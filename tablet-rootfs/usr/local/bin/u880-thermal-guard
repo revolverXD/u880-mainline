@@ -1,12 +1,15 @@
 #!/usr/bin/python3
 # Userspace backup thermal guard for the U880 (SoC thresholds sit above the kernel cooling maps; the battery limit is its main job).
 # Drives the cpufreq cooling devices itself and powers off when critical.
-import glob, os, subprocess, sys, time
+import collections, glob, os, subprocess, sys, time
 
 START, FULL, CRIT = 97, 105, 108        # deg C: backup only, the DT cooling maps (85..101 C) throttle first; powers off at CRIT
 BATT_START, BATT_FULL, BATT_CRIT = 40, 46, 55   # battery deg C
 POLL = 0.25
-LOOKAHEAD = 2.0                           # seconds of rise to add to the reading (the die heats about 5 C/s)
+LOOKAHEAD = 2.0                           # seconds of rise to add once hot (the die heats about 5 C/s)
+LOOKAHEAD_MIN_TEMP = 90.0                 # DT cooling maps own 85..101 C; only add lookahead above 90 C
+LOOKAHEAD_MAX_BOOST = 6.0                 # cap lookahead so normal burst ramps never slam to 100% throttle
+SLOPE_WINDOW = 1.5                        # compute dT/dt over ~1.5 s instead of a single 0.25 s step
 HYST = 3
 
 def read(p):
@@ -16,7 +19,7 @@ def read(p):
 zones = {}
 for z in glob.glob("/sys/class/thermal/thermal_zone*"):
     t = read(z + "/type")
-    if t.startswith(("cpu", "gpuss", "nsph", "ddr", "video", "mdmss", "camera")):
+    if t.startswith(("cpu", "gpuss", "nsph", "ddr", "video", "mdmss", "camera", "aoss")):
         zones[t] = z + "/temp"
 cdevs = [(c, int(read(c + "/max_state"))) for c in sorted(glob.glob("/sys/class/thermal/cooling_device*"))
          if read(c + "/type").startswith("cpufreq-")]
@@ -24,7 +27,7 @@ batt = "/sys/class/power_supply/qcom-battmgr-bat/temp"
 state = [int(read(c + "/cur_state")) for c, _ in cdevs]
 crit_hits = 0
 last_log = 0
-prev_t, prev_time = None, 0.0
+hist = collections.deque()
 
 def hottest():
     m, n = 0, ""
@@ -44,9 +47,13 @@ while True:
     except (OSError, ValueError):
         bt = 0
     now = time.time()
-    slope = (t - prev_t) / (now - prev_time) if prev_t is not None and now > prev_time else 0.0
-    prev_t, prev_time = t, now
-    tp = t + LOOKAHEAD * max(slope, 0.0)
+    hist.append((now, t))
+    while len(hist) > 2 and (now - hist[0][0]) > SLOPE_WINDOW:
+        hist.popleft()
+    dt = now - hist[0][0]
+    slope = (t - hist[0][1]) / dt if dt >= 0.75 else 0.0
+    boost = min(LOOKAHEAD * max(slope, 0.0), LOOKAHEAD_MAX_BOOST) if t >= LOOKAHEAD_MIN_TEMP else 0.0
+    tp = t + boost
     # worst of the two, mapped onto 0..1
     x = max((tp - START) / (FULL - START), (bt - BATT_START) / (BATT_FULL - BATT_START) if bt else 0)
     x = max(0.0, min(1.0, x))
