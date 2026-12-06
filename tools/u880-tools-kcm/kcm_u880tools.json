@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Description": "Charge Bypass, Bluetooth Audio Redirect (A2DP), and Auracast controls",
+        "FormFactors": [
+            "handset",
+            "tablet",
+            "desktop"
+        ],
+        "Icon": "preferences-system",
+        "Name": "U880 Tools"
+    },
+    "X-KDE-Keywords": "u880,charge,bypass,battery,limit,auracast,a2dp,bluetooth,audio,redirect",
+    "X-KDE-System-Settings-Parent-Category": "system-administration",
+    "X-KDE-Weight": 50
+}
