@@ -118146,7 +118146,8 @@
 +{ 0xC05D0000, -EIO, "STATUS_SMB_NO_PREAUTH_INTEGRITY_HASH_OVERLAP" },
 --- a/net/bluetooth/hci_sync.c
 +++ b/net/bluetooth/hci_sync.c
-@@ -1495,9 +1495,12 @@
+@@ -1494,9 +1494,12 @@
+ 
  	/* If the "connectable" instance flag was not set, then choose between
  	 * ADV_IND and ADV_NONCONN_IND based on the global connectable setting.
 +	 * Periodic advertising (e.g. Auracast BIS) MUST be non-connectable and
