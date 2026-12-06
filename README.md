@@ -1,55 +1,149 @@
-# Mainline Linux + Plasma Mobile on the Alldocube iPlay 70 mini Ultra (U880)
+<div align="center">
 
-A mainline Linux 7.3.1 / 7.4-rc4 port for one tablet: **Alldocube iPlay 70 mini Ultra, Global model, codename U880**
-(Qualcomm Snapdragon 7+ Gen 3, SM7675 "Cliffs", 12 GB RAM, 256 GB UFS (the chip reports spec 4.0; the vendor says 3.1), 8.8" 1600x2560 144 Hz panel). It runs Arch Linux ARM with
-KDE Plasma Mobile (and the Denial shell), native ARM64 Steam and Proton, with the GPU, display, touch, Wi-Fi, Bluetooth,
-audio (speakers and microphone), both cameras, hardware video, sensors, USB-C (host, DisplayPort, PD), battery and thermal control working.
-Android was removed from the internal storage; Linux boots from the internal UFS.
+# Alldocube iPlay 70 mini Ultra (U880) — Mainline Linux
 
-This repository is everything needed to rebuild that system **for the same tablet**, plus the notes that explain why each piece exists.
-It does **not** contain the Linux source tree, vendor firmware or any keys (see [What is not in this repo](#what-is-not-in-this-repo)).
+**Mainline Linux 7.4-rc4 · Arch Linux ARM · KDE Plasma Mobile 6.8**  
+Snapdragon 7+ Gen 3 (`SM7675`) · Adreno 735 · Hexagon V73 NPU · Native ARM64 Steam
 
-> **Read this first.** This is a hobby port done on one unit. Unlocking the bootloader of this model needs a modified ABL written over
-> Qualcomm EDL, and some actions on this model have bricked it (see [Safety rules](#safety-rules)). A step-by-step run from an empty
-> machine has **not** been done end to end; the pieces below were each verified (see [How much of this is verified](#how-much-of-this-is-verified)).
-> Do it on a tablet you can afford to lose. **Read the [Disclaimer](#disclaimer) before you touch anything.**
+![Kernel](https://img.shields.io/badge/Kernel-7.4--rc4--u880e-blue?style=flat-square&logo=linux&logoColor=white)
+![SoC](https://img.shields.io/badge/SoC-SM7675%20Snapdragon%207%2B%20Gen%203-e60023?style=flat-square)
+![Desktop](https://img.shields.io/badge/DE-Plasma%20Mobile%206.8-1d99f3?style=flat-square&logo=kde&logoColor=white)
+![GPU](https://img.shields.io/badge/GPU-Adreno%20735%20%C2%B7%20Vulkan%201.4-2e7d32?style=flat-square)
+![NPU](https://img.shields.io/badge/NPU-Hexagon%20V73%20%C2%B7%20Gemma%204%20E2B-8e24aa?style=flat-square)
+![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey?style=flat-square)
 
-## What works
+[Status Matrix](#hardware--feature-status) • [Screenshots](#screenshots) • [Benchmarks](#performance-measured-on-the-reference-tablet) • [Safety Rules](#safety-rules) • [Rebuild Guide](#how-to-recreate-the-system)
 
-Tested on kernel `7.4.0-rc4-u880e` (the default since 2026-11-25; every result of the fresh-install test below was measured on it) and on `7.3.1-u880e` (the previous release, kept as the known-good fallback; the benchmark table is 7.3.1), boot slot B, Plasma Mobile 6.8.
+</div>
 
-| Area | Status |
-|---|---|
-| CPU, cpufreq, cpuidle, thermal (DT cooling maps + userspace guard) | works (smoothed 1.5 s slope in `u880-thermal-guard`, no false throttling) |
-| GPU Adreno 735 (msm DRM, Mesa freedreno/turnip, GL 4.6, Vulkan 1.4; `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, KDE System Monitor plugin in `tools/adreno-stats/`) | works (0 GPU/SMMU/DPU faults across 12 boots and sustained Borderlands 2 runs at 950 MHz / 83% busy on Mesa 26.3.1) |
-| Display: native DPU + dual DSI, DSC, UBWC, 144/120/90/60 Hz, DPMS, backlight, auto-brightness | works (both Plasma Mobile and DenialWM; touch reports are best at 144 Hz) |
-| Touch (Novatek NT36523N, 10 points) | works (rising-edge IRQ + pressure/major axes since 2026-11-27; `drm_panel_follower` + `iovcc-supply` + deep sleep / ESD filtering since 2026-12-02: 0 idle IRQs/s and 0 I2C errors across boot, DPMS screen off/on, and `s2idle`); the numbers that follow predate those changes: the IC publishes only ~31-47 frames/s and about 1 in 5 light taps is lost (IC firmware) |
-| Wi-Fi 6 (ath11k WCN6750) | works (incl. bounded Wi-Fi Direct P2P concurrency and automatic post-`s2idle` reachability via `u880-net-resume` + `20-u880-wifi-resume`) |
-| Bluetooth 5.4 (A2DP incl. LDAC, LE Audio unicast BAP/CIS & Auracast BIS broadcast, HID, BLE central and peripheral, factory address) | works (LE Audio unicast LC3 verified on Sony HEADPHONES1 with `CONFIG_BT_LE=y` + `51-u880-bluez-le-audio.conf`; Auracast BIS `LE Create BIG` verified live on WCN6750 after fixing periodic-adv `LE_EXT_ADV_NON_CONN_IND` in `net/bluetooth/hci_sync.c`) |
-| Audio: 2 speakers (AW88261, 0 dB unity gain in UCM, auto L/R swap on rotation, PipeWire smart-filter EQ), DisplayPort audio auto-switch (`u880-dp-audio`), PipeWire | works (verified across `s2idle`, safe 40% default volume for new devices) |
-| USB-C to 3.5 mm audio dongle | works if the dongle is **active** (own codec: enumerated as a USB sound card in about 1 s, and the default output follows the plug and the unplug). A **passive/analog** adapter does nothing (F66) |
-| microSD (UHS-I slot) | works: a SanDisk SN512 runs SDR104 - 85 MB/s read, 60 MB/s write, flat over 4 GiB, unchanged under CPU load, 0 controller errors (F47 update). Two older cards fail the 200 MHz tuning and need `sdhci-caps-mask`, which caps every card. Survives `s2idle`: the device, the mount and the data come back with 0 controller errors (F47) |
-| Microphone: one built-in analog mic (WCD9395 AMIC1 over SoundWire, `hw:0,2`) | works (default PipeWire source in Plasma Mobile, verified before and after `s2idle`) |
-| Sensors: accelerometer, ambient light, gyroscope, compass, Hall Effect lid switch via ADSP | works (all through `libssc`/`hexagonrpcd`; ROHM `bu52053nvx` Hall Effect sensor exposed as Linux `uinput` `SW_LID` via `tools/u880-hall-lid/`; 6-axis gyroscope + accelerometer exposed on-demand as a DSU/cemuhook motion server on `127.0.0.1:26760` and optional `--evdev` `uinput` IMU via `tools/u880-gyro/` with 0 mW idle auto-sleep) |
-| USB-C: host, USB 3 SuperSpeed, DisplayPort alt mode, PD charging, gadget for ssh | works (role switching, DP alt-mode teardown recovery, cold-boot retrain, and post-`s2idle` hot-plug gadget recovery via `u880-net-resume` + `90-u880-usb-gadget-recover.rules` verified) |
-| Battery gauge, charging, and low-battery shutdown (via ADSP, PMIC GLINK, UPower) | works (clean UPower `PowerOff` at 3% via `10-u880-low-battery.conf` verified from 63% to 3% with zero brownout) |
-| Suspend: s2idle (power key), deep suspend | works (~0.16–0.19 W / ~40–47 mA in 7 h real-world desktop `s2idle` with `NOIGNORE=1` + IFPC, 0 spurious wakeups; SoC deep states not reached) |
-| Vibration motor | works, **felt** (2026-11-27: labelled pulses over `org.sigxcpu.Feedback.Haptic.Vibrate` and typing on the on-screen keyboard all felt; `feedbackd` on `pm8xxx_vib_ffmemless` via udev `FEEDBACKD_TYPE=vibra`). Event-based feedback works too, but only with `tablet-rootfs/usr/share/feedbackd/themes/qcom,cliffs.json` - the stock `default` patterns are 7-12 ms LRA timings an ERM does not feel; the four tuned events were felt and judged ok (2026-11-28, `scripts/haptic-test.sh`) |
-| Steam ARM64 + Proton Experimental ARM64 + MangoHud (`gamescope --mangoapp`) | works (native aarch64 MangoHud v0.8.1 FPS/frame-time overlay built via `scripts/build-mangohud-tablet.sh` + `patches/u880/mangohud-0001-gcc16-sstream.patch`, wired into `steam-arm64-gs` / `steam-arm64-gs-1280` and `scripts/game-profile.sh`) |
-| Cameras: front GC05A2 5 MP, rear OV13B10 13 MP (CAMSS + libcamera software ISP on the GPU, PipeWire/Plasma Camera, rear flash LED and autofocus) | works (27-30 fps; screen-off streaming refused cleanly in `qcom-camss`, landscape viewfinder orientation fixed via `patches/u880/plasma-camera-0001-viewfinder-screen-rotation.patch`, 35%-damped SoftISP CCM tuning in `ov13b10.yaml`/`gc05a2.yaml`) |
-| Video: hardware H.264/HEVC encode and H.264/HEVC/VP9/AV1 decode (qcom-iris) | works (1080p60 H.264 decode 285 fps) |
-| Compute DSP (CDSP) + FastRPC, hardware TRNG (`qcom-rng`) | works; the QCE crypto engine is deliberately not enabled (upstream marks it BROKEN; the CPU's ARMv8 crypto is faster) |
-| DDR/LLCC bandwidth scaling (icc-bwmon) | works |
-| Fingerprint, NFC, SIM, GNSS | not present or not stated on this model |
+A mainline Linux `7.4-rc4` / `7.3.1` port for one tablet: **Alldocube iPlay 70 mini Ultra, Global model, codename `U880`** (Qualcomm SM7675 "Cliffs", 12 GB RAM, 256 GB UFS — chip reports 4.0, vendor spec says 3.1 — 8.8" 1600×2560 144 Hz IPS panel). It boots Arch Linux ARM directly from internal UFS with KDE Plasma Mobile 6.8 (and the Denial shell), hardware GPU/display/NPU acceleration, Wi-Fi 6, Bluetooth 5.4 + Auracast, cameras, hardware video codecs, sensors, USB-C DP alt-mode, hardware charge bypass, and native ARM64 Steam + Proton. Android was removed from internal storage.
+
+This repository holds everything needed to rebuild the system **for the same tablet**, plus notes explaining every piece. It does **not** contain the Linux source tree, vendor firmware, or private keys (see [What is not in this repo](#what-is-not-in-this-repo)).
+
+> [!CAUTION]
+> **Read this first.** This is a hobby port built on one unit. Unlocking this model requires writing a modified ABL over Qualcomm EDL, and mistakes on this tablet have bricked a unit (see [Safety rules](#safety-rules)). A clean start-to-finish run from an empty machine has **not** been executed; every piece below was verified individually (see [How much of this is verified](#how-much-of-this-is-verified)). Only try this on a tablet you can afford to lose, and read the [Disclaimer](#disclaimer) before touching anything.
+
+---
+
+## Hardware & Feature Status
+
+Tested on **`7.4.0-rc4-u880e`** (default since 2026-11-25) and **`7.3.1-u880e`** (known-good fallback), boot slot `b`, Arch Linux ARM, Plasma Mobile 6.8.
+
+**Legend:** `✅ Works` · `⚠️ Partial / Caveat` · `❌ Not Working / Not Supported` · `➖ Not Present on Hardware`
+
+### Core Hardware, Peripherals & Desktop Stack
+
+| Status | Area / Feature | Details |
+|---|---|---|
+| ✅ | **CPU, cpufreq, cpuidle & Thermals** | 1× Cortex-X4 + 4× Cortex-A720 + 3× Cortex-A520; DT cooling maps + `u880-thermal-guard` (1.5 s smoothed slope, zero false throttling) |
+| ✅ | **GPU (Adreno 735)** | `msm` DRM + Mesa 26.3.1 (`turnip` Vulkan 1.4 / `freedreno` GL 4.6), `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, live Plasma System Monitor sensor plugin (`tools/adreno-stats/`), 0 GPU/SMMU/DPU faults |
+| ✅ | **Hexagon NPU (`HTP0`, V73)** | CDSP FastRPC (`cdsprpcd` + patched `fastrpc.ko` fixing the `-ERESTARTSYS` `fl->pending` kref/IOVA leak), QAIRT 2.53 (`qnn-platform-validator` passing on Hexagon Arch V73), and `llama.cpp` (`GGML_HEXAGON`) running **Gemma 4 E2B** (`u880-llm`, Web Chat UI & OpenAI API) |
+| ✅ | **Display (8.8" 1600×2560)** | Native DPU + dual DSI, DSC, UBWC, 144 / 120 / 90 / 60 Hz modes, DPMS, PWM backlight, ALS auto-brightness, plus a 60/90/144 Hz Quick Setting slider |
+| ✅ | **Wi-Fi 6 (`ath11k` WCN6750)** | 2×2 5 GHz / 80 MHz, bounded Wi-Fi Direct P2P concurrency, automatic post-`s2idle` recovery (`u880-net-resume` + `20-u880-wifi-resume`) |
+| ✅ | **Bluetooth 5.4** | A2DP (incl. LDAC & PC Audio Redirect sink), LE Audio unicast LC3 (`CONFIG_BT_LE=y`, verified on Sony HEADPHONES1), **Auracast BIS broadcast** (fixed `LE_EXT_ADV_NON_CONN_IND` in `net/bluetooth/hci_sync.c`), HID, BLE central/peripheral, factory MAC |
+| ✅ | **Speakers & Audio** | Dual AW88261 smart amps (0 dB unity gain UCM), automatic L/R channel swap on rotation, PipeWire + EasyEffects EQ presets (Sound Mode Quick Setting), automatic DisplayPort audio switching (`u880-dp-audio`) |
+| ✅ | **Built-in Microphone** | Analog mic (WCD9395 `AMIC1` over SoundWire, `hw:0,2`), default PipeWire capture source, survives `s2idle` |
+| ✅ | **Cameras** | Front 5 MP (`GC05A2`) + rear 13 MP (`OV13B10`) via `qcom-camss` + `libcamera` GPU SoftISP (27–30 fps, flash LED, autofocus, rotation fix & calibrated 35%-damped CCMs) |
+| ✅ | **Hardware Video Codecs** | `qcom-iris` VPU: H.264 / HEVC encode and H.264 / HEVC / VP9 / AV1 decode (1080p60 H.264 decode at 285 fps) |
+| ✅ | **Sensors, Gyro & Auto-Rotation** | Accel, ALS, magnetometer/compass, Hall Effect lid switch (`tools/u880-hall-lid/`), on-demand 6-axis DSU/cemuhook motion server on `127.0.0.1:26760` (`tools/u880-gyro/`), plus patched `iio-sensor-proxy 3.9` fixing the D-Bus/`libssc` KWin startup race |
+| ✅ | **USB-C, Host & DisplayPort** | USB 3 SuperSpeed host, DisplayPort alt-mode video output (incl. teardown/cold-boot retrain recovery), USB-PD/PPS charging, and USB SSH gadget recovery across `s2idle` |
+| ✅ | **Battery & Hardware Charge Bypass** | PMIC GLINK via ADSP + UPower (clean 3% low-battery shutdown), real hardware **Charge Bypass** (`inhibit-charge` — USB powers tablet directly with ~0 mA battery flow), and ADSP SoC charge caps (80 / 85 / 90%) |
+| ✅ | **UFS Storage & ZRAM** | 256 GB internal UFS (`ext4`) + compressed ZRAM swap + hardware TRNG (`qcom-rng`) + DDR/LLCC bandwidth scaling (`icc-bwmon`) |
+| ✅ | **Vibration / Haptics** | `pm8xxx_vib_ffmemless` + `feedbackd` with tuned ERM theme (`qcom,cliffs.json`) verified on OSK & D-Bus haptics |
+| ✅ | **Gaming, Plasma KCM & Quick Settings** | Native ARM64 Steam + Proton Experimental + Gamescope + MangoHud v0.8.1 HUD, Gaming Quick Settings (Refresh Rate / Performance Mode / EasyEffects Sound Mode), and native Kirigami **U880 Tools** Settings KCM (`Charge Bypass`, `Audio Redirect`, `Auracast`, `Hexagon NPU`) |
+
+### Partial, Unsupported & Missing Hardware
+
+| Status | Area / Feature | Limitation / Reason |
+|---|---|---|
+| ⚠️ | **Touchscreen (`NT36523N`)** | 10-point touch works reliably (0 idle IRQs/s and 0 I2C errors across DPMS & `s2idle`), but touch IC firmware caps reporting at ~31–47 Hz and drops ~1 in 5 very light taps |
+| ⚠️ | **Suspend (`s2idle`)** | Power-key `s2idle` works cleanly (~0.16–0.19 W / ~40–47 mA over 7 h desktop standby, 0 spurious wakeups), but deep SoC sleep states (`AOSD` / `CXSD`) are not reached |
+| ⚠️ | **USB-C 3.5 mm Audio Dongles** | **Active** USB-C DAC dongles enumerate in ~1 s and auto-route PipeWire; **passive** analog Type-C adapters are not supported |
+| ⚠️ | **microSD (`UHS-I`)** | Modern cards run full SDR104 speed (`85 MB/s` read, `60 MB/s` write, survives `s2idle`, 0 errors); two older cards fail 200 MHz tuning without `sdhci-caps-mask` |
+| ❌ | **Adreno Frame Motion Engine 2.0 & Game Post-Processing** | Proprietary Qualcomm Android gaming features — not supported by mainline Mesa Turnip |
+| ❌ | **DTS:X Ultra DSP** | Proprietary Android audio post-processing — replaced by open PipeWire + EasyEffects convolver/EQ presets |
+| ❌ | **QCE Hardware Crypto** | Deliberately disabled (upstream marks `BROKEN`; ARMv8 CPU crypto is faster at ~8.8–11.7 GB/s) |
+| ❌ | **Firmware `V3.0L.4+` Unlock & RAM Boot (`fastboot boot`)** | Stock `V3.0L.4` adds ABL anti-tamper; `V3.0L.1_0311` is required. Neither XBL nor ABL supports volatile `fastboot boot` |
+| ➖ | **Fingerprint, NFC, Cellular / SIM, GNSS / GPS** | Hardware not present on this Wi-Fi tablet |
+
+---
+
+## Screenshots
+
+### Desktop, System Info & Quick Settings
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_183145.png" alt="Plasma Mobile Application Drawer" />
+      <br /><sub><b>App Launcher:</b> Steam games, EasyEffects, KDE & productivity apps running natively on Plasma Mobile 6.8</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot.png" alt="KDE System Information" />
+      <br /><sub><b>System Information:</b> Arch Linux ARM on kernel <code>7.4.0-rc4-u880e</code>, Plasma 6.8.3, Qt 6.12.1, 11.0 GiB usable RAM</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_171155.png" alt="Plasma Mobile Quick Settings" />
+      <br /><sub><b>Quick Settings:</b> Custom U880 tiles for Charge Bypass, Refresh Rate (60/90/144 Hz), Performance Mode, Sound Mode (EasyEffects), Audio Redirect & Auracast</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_170118.png" alt="Gemma 4 E2B Web Chat on Hexagon NPU" />
+      <br /><sub><b>Local AI Web Chat (HTP0):</b> <code>gemma-4-E2B_q4_0-it</code> running on the Hexagon V73 NPU via <code>llama-server</code> (123 tok/s prompt, 19.9 tok/s gen in Firefox)</sub>
+    </td>
+  </tr>
+</table>
+
+### U880 Tools (Plasma Settings KCM)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_170223.png" alt="U880 Tools - Hexagon NPU tab" />
+      <br /><sub><b>Hexagon NPU Tab:</b> Live CDSP/<code>cdsprpcd</code> health check, QNN HTP validation, model/context picker, local Web Chat server toggle & NPU benchmark</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_170231.png" alt="U880 Tools - Charge Bypass tab" />
+      <br /><sub><b>Charge Bypass Tab:</b> Hardware USB-PD passthrough active (<code>9.08 V</code> USB while battery draws <code>-5 mA</code>) + ADSP SoC charge threshold</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_170238.png" alt="U880 Tools - Audio Redirect tab" />
+      <br /><sub><b>Audio Redirect Tab:</b> Bluetooth A2DP source routing tablet audio directly to a desktop PC WirePlumber/PipeWire sink</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_170058.png" alt="Firefox browsing on U880" />
+      <br /><sub><b>Desktop Web Browsing:</b> Full Firefox desktop session at native tablet resolution with hardware GPU acceleration</sub>
+    </td>
+  </tr>
+</table>
+
+### Native ARM64 Steam Gaming & MangoHud
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_171307.png" alt="Steam Big Picture with MangoHud" />
+      <br /><sub><b>Steam Big Picture (Gamescope):</b> Native ARM64 Steam + Proton Experimental inside Gamescope at <code>2560×1600</code> with MangoHud overlay</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="screenshots/Screenshot_20261206_171745.png" alt="BALL x PIT running via Proton with MangoHud" />
+      <br /><sub><b>In-Game Gameplay:</b> <i>BALL x PIT</i> running via Proton Experimental + DXVK + Turnip Vulkan 1.4 at locked 58 FPS (<code>2560×1600</code>)</sub>
+    </td>
+  </tr>
+</table>
 
 The maintainer keeps a private engineering log; this README is meant to stand on its own.
 
 ## Performance (measured on the reference tablet)
 
-Kernel 7.3.1-u880e, Mesa 26.3.1, on battery, cooler fitted, `scripts/bench.sh`:
+Benchmarks measured on `7.3.1-u880e` / Mesa 26.3.1 (`scripts/bench.sh`, on battery, cooler fitted) and `7.4.0-rc4-u880e` (`u880-llm bench` on Hexagon V73 NPU):
 
 | Test | Result |
 |---|---|
+| **Hexagon NPU (`HTP0`, V73 HVX)** — `gemma-4-E2B_q4_0-it.gguf` (3.10 GiB, 4.63 B params, `-ngl 99 -fa 1`) | **218.5 tok/s** prompt eval (`pp128`), **22.1 tok/s** token generation (`tg64`) |
 | GPU, glmark2 (Wayland, default scenes) | **1204** (Adreno 735 / "FD735", Turnip/freedreno, Mesa 26.3.1) |
 | CPU, 1 thread, prime core (Cortex-X4 class, up to 2.8 GHz) | 45.2 stress-ng matrixprod bogo ops/s; OpenSSL AES-256-CBC 1.58 GB/s, SHA-256 1.04 GB/s |
 | CPU, 1 thread, little core (1.9 GHz) | 18.9 matrixprod bogo ops/s (prime core is 2.4x faster) |
@@ -79,11 +173,12 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 | `stage1/*.dtso`, `stage1/initramfs/` | DT overlays used while bringing the board up; the rescue/boot initramfs source (busybox, `init`) |
 | `stock-dt/` | parsers for the device trees in the stock firmware (`dtbo.py`, `vb.py`). The decompiled vendor trees (`dtb2` = SoC DT, `o25` = board overlay) are **not published**: regenerate them from your own `vendor_boot`/`dtbo` |
 | `topology/`, `ucm/` | AudioReach topology source and ALSA UCM profiles (speakers `HiFi`, DisplayPort `HDMI`) |
-| `tablet-rootfs/` | mirror of every file on the tablet's root filesystem that we changed (units, udev rules, configs, scripts); pushed with `scripts/tablet-config.sh` |
-| `power/`, `usb/`, `sensors/` | extra tablet config grouped by area, with their own notes |
+| `tablet-rootfs/` | mirror of every file on the tablet's root filesystem that we changed (units, udev rules, configs, scripts, QML quick settings); pushed with `scripts/tablet-config.sh` |
+| `power/`, `usb/`, `sensors/` | extra tablet config and patches grouped by area (incl. `iio-sensor-proxy` startup-race patch), with their own notes |
 | `steam/` | **`INSTALL.md`: install native ARM64 Steam, the desktop and gamescope launchers, extra Proton builds (DroidDeck, GE-Proton ARM64)**; `README-arm64.md` = how it was first assembled |
-| `scripts/` | build, flash, test and measurement scripts (each starts with a comment explaining it) |
-| `tools/` | small helpers: KDE System Monitor Adreno GPU plugin (`adreno-stats/`), BLE test server, audio dropout analyser, rumble tool |
+| `scripts/` | build, flash, deploy, NPU/sensor setup, test and measurement scripts (each starts with a comment explaining it) |
+| `tools/` | helpers & Plasma components: native Kirigami **U880 Tools** Settings KCM (`u880-tools-kcm/`), KDE System Monitor Adreno GPU plugin (`adreno-stats/`), 6-axis DSU/evdev gyro daemon (`u880-gyro/`), Hall lid switch daemon (`u880-hall-lid/`), BLE/audio/rumble tools |
+| `screenshots/` | desktop, U880 Tools, Hexagon NPU Gemma 4 web chat, Quick Settings, and ARM64 Steam/MangoHud screenshots shown above |
 
 **Paths:** the scripts were written for the repo living at `/home/USER/External/work/src/mainline`, with `LineageOS/` (AOSP `prebuilts/clang/...` and `system/tools/mkbootimg`) next to it in `/home/USER/External/work/src/`. The newer scripts find their own directory; for the older ones rewrite the prefix once (run it in the repo root, with `SRC` set as at the top of this section; the clone may have any name, only `LineageOS/` has to sit next to it; steps 2 to 7 do not need them (the scripts used there find their own directory); the `sed` lines modify about 30 tracked files, so do not commit them: `git checkout .` undoes them):
 

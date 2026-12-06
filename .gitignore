@@ -40,3 +40,4 @@ sensors/persist/
 sensors/stage/
 !/dts/
 !/steam/
+!/screenshots/
