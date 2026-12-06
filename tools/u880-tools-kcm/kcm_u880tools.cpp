@@ -4,7 +4,9 @@
 #include <KPluginFactory>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QVariantMap>
@@ -36,6 +38,7 @@ KcmU880Tools::KcmU880Tools(QObject *parent, const KPluginMetaData &metaData)
     setButtons(KQuickConfigModule::NoAdditionalButton);
     refreshBattery();
     refreshAudio();
+    refreshNpu();
 }
 
 int KcmU880Tools::consumeInitialTab()
@@ -56,6 +59,9 @@ int KcmU880Tools::consumeInitialTab()
     if (val == QLatin1String("auracast")) {
         return 2;
     }
+    if (val == QLatin1String("npu") || val == QLatin1String("llm") || val == QLatin1String("ai")) {
+        return 3;
+    }
     return 0;
 }
 
@@ -65,6 +71,14 @@ QString KcmU880Tools::wireplumberConfDir()
         "XDG_CONFIG_HOME",
         QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
     return cfgHome + QStringLiteral("/wireplumber/wireplumber.conf.d");
+}
+
+QString KcmU880Tools::llmEnvFilePath()
+{
+    const QString cfgHome = qEnvironmentVariable(
+        "XDG_CONFIG_HOME",
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+    return cfgHome + QStringLiteral("/u880/llm-server.env");
 }
 
 void KcmU880Tools::refreshBattery()
@@ -281,6 +295,288 @@ void KcmU880Tools::setAuracast(bool enable, const QString &name, const QString &
         args << QStringLiteral("--code") << code.trimmed();
     }
     runAudioAction(args, false);
+}
+
+void KcmU880Tools::refreshNpu()
+{
+    const QString cdspState = readSysfsText(
+        QStringLiteral("/sys/class/remoteproc/remoteproc2/state"), QStringLiteral("unknown"));
+    const bool cdspRunning = (cdspState == QLatin1String("running"));
+    const bool devExists = QFileInfo::exists(QStringLiteral("/dev/fastrpc-cdsp"));
+
+    QVariantList models;
+    const QDir modelsDir(QDir::homePath() + QStringLiteral("/models"));
+    if (modelsDir.exists()) {
+        const QFileInfoList entries = modelsDir.entryInfoList(
+            {QStringLiteral("*.gguf")}, QDir::Files, QDir::Name);
+        for (const QFileInfo &info : entries) {
+            const double sizeGiB = static_cast<double>(info.size()) / (1024.0 * 1024.0 * 1024.0);
+            QVariantMap entry;
+            entry.insert(QStringLiteral("path"), info.absoluteFilePath());
+            entry.insert(QStringLiteral("label"),
+                         QStringLiteral("%1 (%2 GiB)").arg(info.fileName(), QString::number(sizeGiB, 'f', 1)));
+            models.append(entry);
+        }
+    }
+    m_npuModels = models;
+
+    QString envModel;
+    int envCtx = 4096;
+    int envPort = 8080;
+    QFile envFile(llmEnvFilePath());
+    if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QString content = QString::fromUtf8(envFile.readAll());
+        for (const QString &rawLine : content.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QString line = rawLine.trimmed();
+            if (line.startsWith(QLatin1Char('#'))) {
+                continue;
+            }
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0) {
+                continue;
+            }
+            const QString key = line.left(eq).trimmed();
+            const QString val = line.mid(eq + 1).trimmed();
+            if (key == QLatin1String("U880_LLM_MODEL")) {
+                envModel = val;
+            } else if (key == QLatin1String("U880_LLM_CTX")) {
+                bool ok = false;
+                const int parsed = val.toInt(&ok);
+                if (ok && (parsed == 2048 || parsed == 4096 || parsed == 8192)) {
+                    envCtx = parsed;
+                }
+            } else if (key == QLatin1String("U880_LLM_PORT")) {
+                bool ok = false;
+                const int parsed = val.toInt(&ok);
+                if (ok && parsed >= 1024 && parsed <= 65535) {
+                    envPort = parsed;
+                }
+            }
+        }
+    }
+
+    if (envModel.isEmpty() && !models.isEmpty()) {
+        envModel = models.first().toMap().value(QStringLiteral("path")).toString();
+    }
+    m_llmServerModel = envModel;
+    m_llmServerCtx = envCtx;
+    m_llmServerPort = envPort;
+    Q_EMIT npuChanged();
+
+    auto *cdspProc = new QProcess(this);
+    connect(cdspProc, &QProcess::finished, this, [this, cdspProc, cdspRunning, cdspState, devExists](int exitCode, QProcess::ExitStatus) {
+        const QString daemonState = QString::fromUtf8(cdspProc->readAllStandardOutput()).trimmed();
+        const bool cdsprpcdActive = (exitCode == 0 && daemonState == QLatin1String("active"));
+        m_npuReady = cdspRunning && devExists && cdsprpcdActive;
+        if (m_npuReady) {
+            m_npuStatusText = QStringLiteral("Hexagon V73 (HTP0) · CDSP running · cdsprpcd active");
+        } else {
+            const QString devText = devExists ? QStringLiteral("dev present") : QStringLiteral("/dev/fastrpc-cdsp missing");
+            const QString daemonText = cdsprpcdActive
+                ? QStringLiteral("cdsprpcd active")
+                : QStringLiteral("cdsprpcd %1").arg(daemonState.isEmpty() ? QStringLiteral("inactive") : daemonState);
+            m_npuStatusText = QStringLiteral("Unavailable · CDSP %1 · %2 · %3")
+                                  .arg(cdspState, devText, daemonText);
+        }
+        Q_EMIT npuChanged();
+        cdspProc->deleteLater();
+    });
+    cdspProc->start(QStringLiteral("systemctl"), {QStringLiteral("is-active"), QStringLiteral("cdsprpcd.service")});
+
+    auto *srvProc = new QProcess(this);
+    connect(srvProc, &QProcess::finished, this, [this, srvProc](int exitCode, QProcess::ExitStatus) {
+        const QString state = QString::fromUtf8(srvProc->readAllStandardOutput()).trimmed();
+        m_llmServerOn = (exitCode == 0 && state == QLatin1String("active"));
+        Q_EMIT npuChanged();
+        srvProc->deleteLater();
+    });
+    srvProc->start(QStringLiteral("systemctl"),
+                   {QStringLiteral("--user"), QStringLiteral("is-active"), QStringLiteral("u880-llm-server.service")});
+}
+
+void KcmU880Tools::setLlmServer(bool enable, const QString &modelPath, int ctx, int port)
+{
+    if (m_llmServerBusy) {
+        return;
+    }
+
+    const int cleanPort = (port >= 1024 && port <= 65535) ? port : 8080;
+    const int cleanCtx = (ctx >= 512 && ctx <= 131072) ? ctx : 4096;
+    QString cleanModel = modelPath.trimmed();
+    cleanModel.remove(QLatin1Char('\n'));
+    cleanModel.remove(QLatin1Char('\r'));
+
+    if (enable) {
+        if (cleanModel.isEmpty() || !QFileInfo::exists(cleanModel)) {
+            m_npuError = QStringLiteral("No GGUF model selected or file is missing.");
+            Q_EMIT npuErrorChanged();
+            return;
+        }
+        const QString envPath = llmEnvFilePath();
+        QDir().mkpath(QFileInfo(envPath).absolutePath());
+        QFile envFile(envPath);
+        if (!envFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            m_npuError = QStringLiteral("Failed to write %1").arg(envPath);
+            Q_EMIT npuErrorChanged();
+            return;
+        }
+        const QString payload = QStringLiteral("U880_LLM_MODEL=%1\nU880_LLM_CTX=%2\nU880_LLM_PORT=%3\n")
+                                    .arg(cleanModel)
+                                    .arg(cleanCtx)
+                                    .arg(cleanPort);
+        envFile.write(payload.toUtf8());
+        envFile.close();
+    }
+
+    m_llmServerBusy = true;
+    m_npuError.clear();
+    Q_EMIT llmServerBusyChanged();
+    Q_EMIT npuErrorChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, enable, cleanPort](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardError() + proc->readAllStandardOutput()).trimmed();
+        m_llmServerBusy = false;
+        if (exitCode != 0) {
+            m_npuError = out.isEmpty()
+                ? QStringLiteral("Failed to %1 u880-llm-server.service.").arg(enable ? QStringLiteral("start") : QStringLiteral("stop"))
+                : out;
+        } else {
+            m_npuError.clear();
+            m_npuResultText = enable
+                ? QStringLiteral("Local AI Server started on http://127.0.0.1:%1").arg(cleanPort)
+                : QStringLiteral("Local AI Server stopped.");
+            Q_EMIT npuResultChanged();
+        }
+        Q_EMIT llmServerBusyChanged();
+        Q_EMIT npuErrorChanged();
+        refreshNpu();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"), enable ? QStringLiteral("start") : QStringLiteral("stop"), QStringLiteral("u880-llm-server.service")});
+}
+
+void KcmU880Tools::runNpuCheck()
+{
+    if (m_npuActionBusy) {
+        return;
+    }
+
+    m_npuActionBusy = true;
+    m_npuActionLabel = QStringLiteral("Validating NPU (QNN HTP)…");
+    m_npuError.clear();
+    m_npuResultText.clear();
+    Q_EMIT npuActionBusyChanged();
+    Q_EMIT npuErrorChanged();
+    Q_EMIT npuResultChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setWorkingDirectory(QDir::homePath());
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError());
+        m_npuActionBusy = false;
+        m_npuActionLabel.clear();
+
+        if (exitCode != 0) {
+            const QString trimmed = out.trimmed();
+            m_npuError = trimmed.isEmpty() ? QStringLiteral("u880-npu-check failed.") : trimmed;
+        } else {
+            QString coreVer;
+            QString unitTest;
+            for (const QString &line : out.split(QLatin1Char('\n'))) {
+                if (line.contains(QLatin1String("Core Version of the backend DSP:"))) {
+                    coreVer = line.section(QLatin1Char(':'), 1).trimmed();
+                } else if (line.contains(QLatin1String("Unit Test on the backend DSP:"))) {
+                    unitTest = line.section(QLatin1Char(':'), 1).trimmed();
+                    if (unitTest.endsWith(QLatin1Char('.'))) {
+                        unitTest.chop(1);
+                    }
+                }
+            }
+            if (!coreVer.isEmpty() || !unitTest.isEmpty()) {
+                m_npuResultText = QStringLiteral("%1 · QNN HTP Unit Test: %2")
+                                      .arg(coreVer.isEmpty() ? QStringLiteral("Hexagon DSP") : coreVer,
+                                           unitTest.isEmpty() ? QStringLiteral("Passed") : unitTest);
+            } else {
+                m_npuResultText = QStringLiteral("u880-npu-check passed.");
+            }
+            m_npuError.clear();
+        }
+
+        Q_EMIT npuActionBusyChanged();
+        Q_EMIT npuResultChanged();
+        Q_EMIT npuErrorChanged();
+        refreshNpu();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-npu-check"), {});
+}
+
+void KcmU880Tools::runNpuBench(const QString &modelPath)
+{
+    if (m_npuActionBusy || m_llmServerOn) {
+        return;
+    }
+
+    m_npuActionBusy = true;
+    m_npuActionLabel = QStringLiteral("Running HTP0 benchmark (pp128 / tg64)…");
+    m_npuError.clear();
+    m_npuResultText.clear();
+    Q_EMIT npuActionBusyChanged();
+    Q_EMIT npuErrorChanged();
+    Q_EMIT npuResultChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setWorkingDirectory(QDir::homePath());
+    if (!modelPath.trimmed().isEmpty()) {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("U880_LLM_MODEL"), modelPath.trimmed());
+        proc->setProcessEnvironment(env);
+    }
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError());
+        m_npuActionBusy = false;
+        m_npuActionLabel.clear();
+
+        if (exitCode != 0) {
+            const QString trimmed = out.trimmed();
+            m_npuError = trimmed.isEmpty() ? QStringLiteral("u880-llm bench failed.") : trimmed;
+        } else {
+            QString ppRate;
+            QString tgRate;
+            for (const QString &line : out.split(QLatin1Char('\n'))) {
+                if (!line.startsWith(QLatin1Char('|'))) {
+                    continue;
+                }
+                const QStringList cols = line.split(QLatin1Char('|'), Qt::SkipEmptyParts);
+                if (cols.size() < 2) {
+                    continue;
+                }
+                const QString testCol = cols.at(cols.size() - 2).trimmed();
+                const QString tpsCol = cols.last().trimmed();
+                if (testCol == QLatin1String("pp128")) {
+                    ppRate = tpsCol;
+                } else if (testCol == QLatin1String("tg64")) {
+                    tgRate = tpsCol;
+                }
+            }
+            if (!ppRate.isEmpty() || !tgRate.isEmpty()) {
+                m_npuResultText = QStringLiteral("HTP0 Benchmark · pp128: %1 t/s · tg64: %2 t/s")
+                                      .arg(ppRate.isEmpty() ? QStringLiteral("?") : ppRate,
+                                           tgRate.isEmpty() ? QStringLiteral("?") : tgRate);
+            } else {
+                m_npuResultText = QStringLiteral("HTP0 Benchmark completed.");
+            }
+            m_npuError.clear();
+        }
+
+        Q_EMIT npuActionBusyChanged();
+        Q_EMIT npuResultChanged();
+        Q_EMIT npuErrorChanged();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-llm"), {QStringLiteral("bench")});
 }
 
 K_PLUGIN_CLASS_WITH_JSON(KcmU880Tools, "kcm_u880tools.json")

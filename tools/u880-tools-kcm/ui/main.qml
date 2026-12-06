@@ -32,12 +32,18 @@ KCM.SimpleKCM {
             text: i18n("Auracast")
             icon.name: "network-bluetooth"
         }
+        QQC2.TabButton {
+            text: i18n("Hexagon NPU")
+            icon.name: "cpu"
+        }
 
         onCurrentIndexChanged: {
             if (currentIndex === 0) {
                 kcm.refreshBattery()
-            } else {
+            } else if (currentIndex === 1 || currentIndex === 2) {
                 kcm.refreshAudio()
+            } else {
+                kcm.refreshNpu()
             }
         }
     }
@@ -301,6 +307,166 @@ KCM.SimpleKCM {
                     icon.name: "view-refresh"
                     enabled: !kcm.auracastBusy
                     onClicked: kcm.refreshAudio()
+                }
+            }
+        }
+
+        // Tab 3: Hexagon NPU
+        ColumnLayout {
+            id: npuPage
+            spacing: 0
+
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                type: Kirigami.MessageType.Error
+                text: kcm.npuError
+                visible: kcm.npuError.length > 0
+            }
+
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                type: Kirigami.MessageType.Positive
+                text: kcm.npuResultText
+                visible: kcm.npuResultText.length > 0
+            }
+
+            FormCard.FormHeader {
+                title: i18n("Hexagon NPU (HTP0)")
+            }
+
+            FormCard.FormCard {
+                FormCard.FormTextDelegate {
+                    text: i18n("Hardware & Daemon")
+                    description: kcm.npuStatusText
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormButtonDelegate {
+                    text: i18n("Validate NPU (QNN HTP)")
+                    description: kcm.npuActionBusy
+                        ? kcm.npuActionLabel
+                        : i18n("Verify Hexagon V73 CDSP core and run QNN unit test")
+                    icon.name: "dialog-ok-apply"
+                    enabled: !kcm.npuActionBusy
+                    onClicked: kcm.runNpuCheck()
+                }
+            }
+
+            FormCard.FormHeader {
+                title: i18n("Local AI Server (llama.cpp on HTP0)")
+            }
+
+            FormCard.FormCard {
+                FormCard.FormSwitchDelegate {
+                    text: i18n("Local AI Server")
+                    description: kcm.llmServerBusy
+                        ? i18n("Updating u880-llm-server.service…")
+                        : (kcm.llmServerOn
+                            ? i18n("Serving on http://127.0.0.1:%1 (Web Chat & OpenAI API)", kcm.llmServerPort)
+                            : (kcm.npuModels.length > 0
+                                ? i18n("Off — start to run local Gemma 4 Web Chat & API on NPU")
+                                : i18n("No .gguf models found in ~/models")))
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                             && (kcm.llmServerOn || (kcm.npuReady && kcm.npuModels.length > 0))
+                    checked: kcm.llmServerOn
+                    onToggled: {
+                        const modelPath = modelCombo.currentValue ? modelCombo.currentValue : kcm.llmServerModel
+                        const ctxVal = ctxCombo.currentValue ? ctxCombo.currentValue : kcm.llmServerCtx
+                        const parsedPort = parseInt(portField.text, 10)
+                        const portVal = (!isNaN(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535)
+                            ? parsedPort : 8080
+                        kcm.setLlmServer(checked, modelPath, ctxVal, portVal)
+                    }
+                }
+
+                FormCard.FormDelegateSeparator {
+                    visible: kcm.llmServerOn && !kcm.llmServerBusy
+                }
+
+                FormCard.FormButtonDelegate {
+                    text: i18n("Open Web Chat")
+                    description: i18n("Launch browser at http://127.0.0.1:%1", kcm.llmServerPort)
+                    icon.name: "internet-web-browser"
+                    visible: kcm.llmServerOn && !kcm.llmServerBusy
+                    onClicked: Qt.openUrlExternally("http://127.0.0.1:" + kcm.llmServerPort)
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: modelCombo
+                    text: i18n("Model")
+                    textRole: "label"
+                    valueRole: "path"
+                    model: kcm.npuModels
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.path === kcm.llmServerModel)
+                        return idx >= 0 ? idx : 0
+                    }
+                    enabled: !kcm.llmServerOn && !kcm.llmServerBusy && !kcm.npuActionBusy && kcm.npuModels.length > 0
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: ctxCombo
+                    text: i18n("Context Length")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: 2048, label: i18n("2048 tokens") },
+                        { val: 4096, label: i18n("4096 tokens") },
+                        { val: 8192, label: i18n("8192 tokens") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.llmServerCtx)
+                        return idx >= 0 ? idx : 1
+                    }
+                    enabled: !kcm.llmServerOn && !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormTextFieldDelegate {
+                    id: portField
+                    label: i18n("Port")
+                    text: String(kcm.llmServerPort)
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    enabled: !kcm.llmServerOn && !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+            }
+
+            FormCard.FormHeader {
+                title: i18n("Benchmark & Diagnostics")
+            }
+
+            FormCard.FormCard {
+                FormCard.FormButtonDelegate {
+                    text: i18n("Run NPU Benchmark (pp128 / tg64)")
+                    description: kcm.npuActionBusy
+                        ? kcm.npuActionLabel
+                        : (kcm.llmServerOn
+                            ? i18n("Stop Local AI Server before running a standalone benchmark")
+                            : i18n("Measure prompt and generation throughput on HTP0"))
+                    icon.name: "chronometer"
+                    enabled: !kcm.npuActionBusy && !kcm.llmServerOn && !kcm.llmServerBusy
+                             && kcm.npuReady && kcm.npuModels.length > 0
+                    onClicked: {
+                        const modelPath = modelCombo.currentValue ? modelCombo.currentValue : kcm.llmServerModel
+                        kcm.runNpuBench(modelPath)
+                    }
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormButtonDelegate {
+                    text: i18n("Refresh Status & Models")
+                    icon.name: "view-refresh"
+                    enabled: !kcm.npuActionBusy && !kcm.llmServerBusy
+                    onClicked: kcm.refreshNpu()
                 }
             }
         }

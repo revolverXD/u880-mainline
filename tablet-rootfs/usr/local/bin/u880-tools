@@ -6,7 +6,7 @@ TAB=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --tab)
-            TAB="${2:?--tab requires bypass, a2dp, or auracast}"
+            TAB="${2:?--tab requires bypass, a2dp, auracast, or npu}"
             shift 2
             ;;
         *)

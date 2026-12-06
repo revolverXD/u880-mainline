@@ -1,0 +1,4 @@
+# Grant active desktop session (seat0) ACL access to CDSP NPU and DMA heap.
+# Must sort before /usr/lib/udev/rules.d/73-seat-late.rules so uaccess applies.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-cdsp*", TAG+="uaccess"
+SUBSYSTEM=="dma_heap", KERNEL=="system", TAG+="uaccess"
