@@ -12,7 +12,7 @@ Snapdragon 7+ Gen 3 (`SM7675`) · Adreno 735 · Hexagon V73 NPU · Native ARM64 
 ![NPU](https://img.shields.io/badge/NPU-Hexagon%20V73%20%C2%B7%20Gemma%204%20E2B-8e24aa?style=flat-square)
 ![License](https://img.shields.io/badge/License-GPL--2.0-lightgrey?style=flat-square)
 
-[Status Matrix](#hardware--feature-status) • [Screenshots](#screenshots) • [Benchmarks](#performance-measured-on-the-reference-tablet) • [Safety Rules](#safety-rules) • [Rebuild Guide](#how-to-recreate-the-system)
+[Status Matrix](#hardware--feature-status) • [Screenshots](#screenshots) • [Quick Start](#quick-start-step-by-step) • [Benchmarks](#performance-measured-on-the-reference-tablet) • [Safety Rules](#safety-rules) • [Rebuild Guide](#how-to-recreate-the-system)
 
 </div>
 
@@ -176,7 +176,7 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 | `tablet-rootfs/` | mirror of every file on the tablet's root filesystem that we changed (units, udev rules, configs, scripts, QML quick settings); pushed with `scripts/tablet-config.sh` |
 | `power/`, `usb/`, `sensors/` | extra tablet config and patches grouped by area (incl. `iio-sensor-proxy` startup-race patch), with their own notes |
 | `steam/` | **`INSTALL.md`: install native ARM64 Steam, the desktop and gamescope launchers, extra Proton builds (DroidDeck, GE-Proton ARM64)**; `README-arm64.md` = how it was first assembled |
-| `scripts/` | build, flash, deploy, NPU/sensor setup, test and measurement scripts (each starts with a comment explaining it) |
+| `scripts/` | build, firmware extraction (`extract-firmware.sh`), flash, deploy, NPU/sensor setup (`install-npu-fastrpc.sh`, `install-iio-sensor-proxy-fix.sh`), test and benchmark scripts |
 | `tools/` | helpers & Plasma components: native Kirigami **U880 Tools** Settings KCM (`u880-tools-kcm/`), KDE System Monitor Adreno GPU plugin (`adreno-stats/`), 6-axis DSU/evdev gyro daemon (`u880-gyro/`), Hall lid switch daemon (`u880-hall-lid/`), BLE/audio/rumble tools |
 | `screenshots/` | desktop, U880 Tools, Hexagon NPU Gemma 4 web chat, Quick Settings, and ARM64 Steam/MangoHud screenshots shown above |
 
@@ -215,6 +215,85 @@ These come from mistakes and a brick on this exact model:
 7. This project removed Android's userdata (`sda11` is now the Linux root). There is no going back without a factory reset and the stock images.
 
 ## How to recreate the system
+
+### Quick Start (Step-by-Step)
+
+> [!IMPORTANT]
+> Make sure your tablet is on **`U880_B14_V3.0L.1_0311`** (do **not** take a stock OTA to `V3.0L.4+`) and read the [Safety rules](#safety-rules) first. Keep all work beside your clone directory (`SRC=$(dirname "$PWD")`).
+
+1. **Gather prerequisites & clone the repo**
+   - You need: a Linux PC, a direct USB-C cable, a 16 GB+ UHS-I microSD card (SanDisk/Samsung), ~25 GB free disk, stock firmware **`U880_B14_V3.0L.1_0311.zip`**, **`U880_root.zip`** (from the [XDA guide](https://xdaforums.com/t/guide-root-gsi-alldocube-iplay-70-mini-ultra-sd7-gen3-global.4754469/)), `bkerler/edl`, AOSP `mkbootimg`, and Clang 21 (or Nix).
+   ```bash
+   git clone https://github.com/OWNER/u880-mainline.git mainline && cd mainline
+   SRC=$(dirname "$PWD")
+   unzip U880_root.zip 'unlock/*' -d "$SRC/recovery/"
+   git clone https://android.googlesource.com/platform/system/tools/mkbootimg "$SRC/LineageOS/system/tools/mkbootimg"
+   ```
+
+2. **Back up partitions & unlock bootloader (EDL + fastbootd)**
+   - Enter EDL (`adb reboot edl`, or hold Vol+ / Vol- / Power on a powered-off tablet), back up all partition tables, LUNs 1–5 (`xbl`, `abl_a`/`abl_b`, `boot_*`, `modemst*`, `fsg`, `devinfo`), and `persist` from LUN 0 into `$SRC/u880-backup/`.
+   - Flash `unlock/abl.elf` to `abl_a`, unlock with `fastboot flashing unlock` (**wipes Android data**), and flash `vbmeta` / `vbmeta_system` on slots `a` & `b` in `fastbootd` with verification disabled (see **Full Detailed Reference** below for exact offsets and hashes).
+
+3. **Extract all vendor firmware in one command**
+   ```bash
+   # Builds the complete Arch firmware overlay ($SRC/fwdir), verifies all 157 SHA-256 hashes,
+   # includes Hexagon NPU CDSP shells + sensor configs, and copies Adreno blobs into the initramfs:
+   scripts/extract-firmware.sh /path/to/U880_B14_V3.0L.1_0311.zip "$SRC/fwdir" \
+       --persist "$SRC/u880-backup/persist.bin" --stage-initramfs
+   ```
+   *(Omitting `--persist` still builds the full 157-file firmware overlay; add `--persist` to carry over factory sensor calibration for auto-rotate and ambient light.)*
+
+4. **Build the Linux `7.4-rc4` kernel, DTB, initramfs & boot images**
+   ```bash
+   curl -fL --retry 3 -o linux-7.4-rc4.tar.gz https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc4.tar.gz
+   tar -xf linux-7.4-rc4.tar.gz
+   (cd linux-7.4-rc4 && patch -p1 < ../kernel/u880-kernel-delta-7.4.patch && cp ../kernel/u880-7.4.config .config)
+
+   # NixOS: builds Image, Image.gz, modules & installs into ./modules-out/
+   MODULES_OUT="$PWD/modules-out" scripts/build-kernel-nix.sh linux-7.4-rc4
+   # Non-Nix Linux (with Clang 21 on PATH / CLANG_BIN):
+   # make -C linux-7.4-rc4 LLVM=1 ARCH=arm64 LOCALVERSION=-u880e olddefconfig -j"$(nproc)" Image Image.gz modules
+   # make -C linux-7.4-rc4 LLVM=1 ARCH=arm64 LOCALVERSION=-u880e INSTALL_MOD_PATH="$PWD/modules-out" INSTALL_MOD_STRIP=1 modules_install
+
+   scripts/build-dtb-from-dts.sh
+   MK=modules-out/lib/modules/7.4.0-rc4-u880e/kernel
+   mkdir -p stage1/initramfs/lib/modules-ufs
+   cp "$MK/drivers/ufs/host/ufs-qcom.ko" "$MK/drivers/soc/qcom/qcom_ice.ko" "$MK/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko" stage1/initramfs/lib/modules-ufs/
+   bash scripts/build-initramfs.sh
+
+   ROOT=sd,ufs scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
+   scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
+   ```
+
+5. **Create and flash the Arch Linux ARM microSD rootfs**
+   ```bash
+   curl -LO http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+   sudo TARBALL=ArchLinuxARM-aarch64-latest.tar.gz \
+        MODULES="$PWD/modules-out/lib/modules/7.4.0-rc4-u880e" \
+        FWDIR="$SRC/fwdir" SSH_PUBKEY=~/.ssh/id_ed25519.pub \
+        scripts/build-rootfs-image.sh rootfs.img
+   sudo bash scripts/write-sd-image.sh rootfs.img /dev/sdX   # replace /dev/sdX with your microSD reader
+   ```
+
+6. **Flash `boot_b`, boot Linux over USB, and finish Plasma Mobile setup**
+   - Flash `stage1/u880-boot-sd.img` to `boot_b` and activate slot `b` (never touch `abl`/`xbl`/`vendor_boot`/`dtbo`).
+   - Connect the tablet directly to your PC via USB-C (`u880-usb` NAT profile on `172.16.42.1/24`) and SSH in:
+     ```bash
+     ssh root@172.16.42.2 "date -s @$(date +%s)"   # set RTC before pacman/TLS
+     ssh root@172.16.42.2 "pacman-key --init && pacman-key --populate archlinuxarm && pacman -Syu --noconfirm && reboot"
+     ```
+   - After the upgrade reboot, install Plasma Mobile, Mesa/Turnip, PipeWire, EasyEffects, Bluetooth/NetworkManager, and change default passwords (`alarm`/`root`). Once verified on SD, format `userdata` as `u880root`, copy the rootfs to internal UFS, and switch to `u880-boot-ufs.img`.
+
+7. **Optional Add-ons (after Plasma Mobile is running)**
+   - **Hexagon NPU + Gemma 4 AI:** `DSP_IMG=/path/to/dsp.img QAIRT_ZIP=/path/to/qairt.zip scripts/install-npu-fastrpc.sh`
+   - **Auto-rotate startup race fix:** `scripts/install-iio-sensor-proxy-fix.sh`
+   - **Native ARM64 Steam, Gamescope & Proton:** follow [steam/INSTALL.md](steam/INSTALL.md)
+   - **U880 Tools Settings KCM:** build & install `tools/u880-tools-kcm/` natively on the tablet (`cmake -B build -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build && sudo cmake --install build`)
+
+---
+
+<details>
+<summary><strong>Full Detailed Reference &amp; Low-Level Notes (Steps 0–11)</strong> — click to expand exact hashes, EDL recovery, slot-b quirks, and edge cases</summary>
 
 **Get the repository first:** `git clone <the URL of this repository's GitHub page> mainline && cd mainline` (every command below runs in this repo root unless it says otherwise), then `SRC=$(dirname "$PWD")` once in each shell: `$SRC` is the directory that contains the clone, where `recovery/`, `LineageOS/`, `fwdir/` and `u880-backup/` of the steps below live.
 
@@ -489,6 +568,8 @@ On the tablet: `uname -r` is `<release>` (`7.4.0-rc4-u880e` or `7.3.1-u880e`); `
 ### 11. Games: Steam ARM64, launchers, more Proton builds
 
 **Back up first** (your home directory, the Steam directories and game saves, `/etc/fstab`, ideally the whole root; the guide lists them) before you touch anything. After step 10 follow **`steam/INSTALL.md`**: host packages, assembling Valve's native ARM64 Steam client from its update manifest (`steam/fetch-arm64.sh`, `steam/unpack-arm64.py`, the libpng fix), the launchers (`steam-arm64`, and `steam-arm64-gs` / `steam-arm64-gs-1280` inside gamescope, with their desktop entries), installing extra Proton builds (DroidDeck-Proton and GE-Proton for ARM64, `steam/fetch-proton.sh`) and gamemode. It was written from the working reference tablet and not re-run from an empty home directory.
+
+</details>
 
 ## Porting to another tablet
 
