@@ -10,6 +10,6 @@
         "Icon": "audio-speakers",
         "Id": "org.u880.quicksetting.btaudiosend",
         "License": "GPL",
-        "Name": "Send to PC"
+        "Name": "Audio Redirect (A2DP)"
     }
 }

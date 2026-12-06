@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Send Audio to PC
-GenericName=Bluetooth Audio Sender
-Comment=Send tablet audio over Bluetooth to a desktop PC
+Name=Audio Redirect (A2DP)
+GenericName=Bluetooth Audio Redirect
+Comment=Redirect tablet audio over Bluetooth (A2DP) to a desktop PC
 Exec=/usr/local/bin/u880-bt-audio-send-ui
 Icon=audio-speakers
 Terminal=false

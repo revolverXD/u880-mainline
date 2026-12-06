@@ -14,7 +14,7 @@ QS.QuickSetting {
     readonly property string startCmd: "/usr/local/bin/u880-bt-audio-send start --auto"
     readonly property string stopCmd: "/usr/local/bin/u880-bt-audio-send stop --auto"
 
-    text: "Send to PC"
+    text: "Audio Redirect (A2DP)"
     icon: "audio-speakers"
     enabled: root.active
     status: root.busy ? (root.active ? "Stopping…" : "Starting…") : (root.active ? "On" : "Off")

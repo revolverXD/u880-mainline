@@ -61,7 +61,7 @@ class SendAudioWindow(QWidget):
     def __init__(self):
         super().__init__()
         self.worker = None
-        self.setWindowTitle("Send Audio to PC")
+        self.setWindowTitle("Audio Redirect (A2DP)")
         self.setMinimumWidth(380)
         self._build_ui()
         self.refresh_all()
@@ -71,7 +71,7 @@ class SendAudioWindow(QWidget):
         root.setContentsMargins(20, 20, 20, 20)
         root.setSpacing(14)
 
-        title = QLabel("Send Audio to PC")
+        title = QLabel("Audio Redirect (A2DP)")
         title_font = QFont()
         title_font.setPointSize(16)
         title_font.setBold(True)
@@ -106,7 +106,7 @@ class SendAudioWindow(QWidget):
 
         root.addWidget(card)
 
-        self.toggle_btn = QPushButton("Turn Send-to-PC ON")
+        self.toggle_btn = QPushButton("Turn Audio Redirect ON")
         self.toggle_btn.setMinimumHeight(52)
         btn_font = QFont()
         btn_font.setPointSize(13)
@@ -196,16 +196,16 @@ class SendAudioWindow(QWidget):
     def refresh_state(self):
         on = self._is_on()
         if on:
-            self.status_badge.setText("ON — Sending Audio to PC")
+            self.status_badge.setText("ON — Audio Redirect (A2DP)")
             self.status_badge.setStyleSheet(
                 "background-color: #1e7e34; color: white; border-radius: 8px; "
                 "font-weight: bold; font-size: 14px; padding: 6px;"
             )
             self.hint_label.setText(
-                "Tablet acts purely as an Audio Source (local A2DP Sink unregistered) "
+                "Tablet acts purely as an A2DP Audio Source (local A2DP Sink unregistered) "
                 "so desktop PCs accept audio streams."
             )
-            self.toggle_btn.setText("Turn Send-to-PC OFF")
+            self.toggle_btn.setText("Turn Audio Redirect OFF")
             self.toggle_btn.setStyleSheet(
                 "background-color: #c62828; color: white; border-radius: 10px;"
             )
@@ -218,7 +218,7 @@ class SendAudioWindow(QWidget):
             self.hint_label.setText(
                 "Normal dual-role PC Bluetooth mode is active (can both send and receive)."
             )
-            self.toggle_btn.setText("Turn Send-to-PC ON")
+            self.toggle_btn.setText("Turn Audio Redirect ON")
             self.toggle_btn.setStyleSheet(
                 "background-color: #1565c0; color: white; border-radius: 10px;"
             )
