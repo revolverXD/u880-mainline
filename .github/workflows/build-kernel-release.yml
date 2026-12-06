@@ -162,6 +162,7 @@ jobs:
         run: |
           git clone --depth=1 --branch "${{ needs.check.outputs.upstream_tag }}" \
             https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
+          rm -rf linux-src/.git
 
       - name: Apply U880 kernel delta and configure
         run: |
@@ -186,6 +187,10 @@ jobs:
         run: |
           bash scripts/build-dtb-from-dts.sh stage1/dtb2-u880.dtb
           KREL=$(tr -d '[:space:]' < linux-src/include/config/kernel.release)
+          [ "kernel-${KREL}" = "${{ needs.check.outputs.expected_release_tag }}" ] || {
+            echo "Error: built release 'kernel-${KREL}' does not match expected '${{ needs.check.outputs.expected_release_tag }}'" >&2
+            exit 1
+          }
           echo "KREL=$KREL" >> "$GITHUB_ENV"
           PATH="/usr/sbin:/sbin:$PATH" bash scripts/package-kernel-release.sh \
             --kernel-dir linux-src \
