@@ -18,7 +18,7 @@ QS.QuickSetting {
     icon: "audio-speakers"
     enabled: root.active
     status: root.busy ? (root.active ? "Stopping…" : "Starting…") : (root.active ? "On" : "Off")
-    settingsCommand: "/usr/local/bin/u880-bt-audio-send-ui"
+    settingsCommand: "/usr/local/bin/u880-tools --tab a2dp"
 
     function checkState() {
         exec.connectSource(root.statusCmd);

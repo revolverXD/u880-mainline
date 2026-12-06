@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=U880 Tools
+GenericName=U880 Hardware Controls
+Comment=Charge Bypass, Bluetooth Audio Redirect (A2DP), and Auracast controls
+Exec=/usr/local/bin/u880-tools
+Icon=preferences-system
+Terminal=false
+Categories=Settings;System;AudioVideo;Utility;
+Keywords=u880;charge;bypass;battery;auracast;a2dp;bluetooth;audio;redirect;

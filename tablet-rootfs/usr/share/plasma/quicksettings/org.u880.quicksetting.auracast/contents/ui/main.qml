@@ -18,7 +18,7 @@ QS.QuickSetting {
     icon: "network-bluetooth"
     enabled: root.active
     status: root.busy ? (root.active ? "Stopping…" : "Starting…") : (root.active ? "On" : "Off")
-    settingsCommand: "/usr/local/bin/u880-auracast-ui"
+    settingsCommand: "/usr/local/bin/u880-tools --tab auracast"
 
     function checkState() {
         exec.connectSource(root.statusCmd);

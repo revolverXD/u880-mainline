@@ -18,7 +18,7 @@ QS.QuickSetting {
     icon: "battery-good-charging"
     enabled: root.active
     status: root.busy ? (root.active ? "Disabling…" : "Enabling…") : (root.active ? "On" : "Off")
-    settingsCommand: "/usr/local/bin/u880-charge-bypass-ui"
+    settingsCommand: "/usr/local/bin/u880-tools --tab bypass"
 
     function checkState() {
         exec.connectSource(root.statusCmd);
