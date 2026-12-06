@@ -1,0 +1,247 @@
+name: Build U880 Linux 7.4 Kernel Release
+
+on:
+  schedule:
+    # Check every 6 hours for new upstream Linux v7.4-rc* or v7.4 / v7.4.* tags.
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      kernel_tag:
+        description: 'Optional upstream Linux tag (e.g. v7.4-rc5 or v7.4.1). Leave empty for latest v7.4*.'
+        required: false
+        type: string
+      force:
+        description: 'Rebuild and overwrite release assets even if the release already exists'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: kernel-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'OWNER/u880-mainline'
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.resolve.outputs.should_build }}
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      expected_release_tag: ${{ steps.resolve.outputs.expected_release_tag }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+    steps:
+      - name: Check upstream v7.4 tags and existing GitHub release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.kernel_tag }}
+          FORCE_BUILD: ${{ inputs.force }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          TAG_RE = re.compile(r"^v7\.4(?:-rc([0-9]+)|\.([0-9]+))?$")
+
+          def parse_tag(tag: str):
+              m = TAG_RE.match(tag)
+              if not m:
+                  return None
+              rc, patch = m.group(1), m.group(2)
+              if rc is not None:
+                  return (7, 4, 0, 0, int(rc)), f"7.4.0-rc{int(rc)}-u880e", True
+              if patch is not None:
+                  return (7, 4, int(patch), 1, 0), f"7.4.{int(patch)}-u880e", False
+              return (7, 4, 0, 1, 0), "7.4.0-u880e", False
+
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          if input_tag:
+              parsed = parse_tag(input_tag)
+              if not parsed:
+                  print(f"Unsupported kernel_tag '{input_tag}' (expected v7.4, v7.4-rcN, or v7.4.M)", file=sys.stderr)
+                  sys.exit(1)
+              _, krel, is_pre = parsed
+              upstream_tag = input_tag
+          else:
+              out = subprocess.check_output(
+                  [
+                      "git",
+                      "ls-remote",
+                      "--tags",
+                      "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
+                      "refs/tags/v7.4*",
+                  ],
+                  text=True,
+              )
+              candidates = []
+              for line in out.splitlines():
+                  parts = line.strip().split()
+                  if len(parts) != 2:
+                      continue
+                  ref = parts[1]
+                  if ref.endswith("^{}") or not ref.startswith("refs/tags/"):
+                      continue
+                  tag = ref[len("refs/tags/"):]
+                  parsed = parse_tag(tag)
+                  if parsed:
+                      key, krel, is_pre = parsed
+                      candidates.append((key, tag, krel, is_pre))
+              if not candidates:
+                  print("No matching v7.4* tags found upstream", file=sys.stderr)
+                  sys.exit(1)
+              candidates.sort(key=lambda item: item[0])
+              _, upstream_tag, krel, is_pre = candidates[-1]
+
+          expected_release_tag = f"kernel-{krel}"
+          repo = os.environ["REPO"]
+          force = os.environ.get("FORCE_BUILD", "false").lower() == "true"
+
+          exists = (
+              subprocess.run(
+                  ["gh", "release", "view", expected_release_tag, "-R", repo],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode
+              == 0
+          )
+          should_build = force or not exists
+
+          print(f"upstream_tag={upstream_tag}")
+          print(f"expected_release_tag={expected_release_tag}")
+          print(f"is_prerelease={str(is_pre).lower()}")
+          print(f"release_exists={exists}")
+          print(f"should_build={str(should_build).lower()}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"upstream_tag={upstream_tag}\n")
+              fh.write(f"expected_release_tag={expected_release_tag}\n")
+              fh.write(f"is_prerelease={str(is_pre).lower()}\n")
+              fh.write(f"should_build={str(should_build).lower()}\n")
+          PY
+
+  build-and-release:
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      LOCALVERSION: -u880e
+      KBUILD_BUILD_USER: u880
+      KBUILD_BUILD_HOST: mainline
+      LLVM: "-18"
+      ARCH: arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libelf-dev libssl-dev cpio kmod zstd device-tree-compiler \
+            clang-18 lld-18 llvm-18 libclang-18-dev git patch make python3
+
+      - name: Install Rust toolchain and rust-src
+        run: |
+          rustup toolchain install stable --profile minimal --component rust-src
+          rustup default stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install bindgen-cli
+        uses: taiki-e/install-action@bindgen-cli
+
+      - name: Clone upstream Linux ${{ needs.check.outputs.upstream_tag }}
+        run: |
+          git clone --depth=1 --branch "${{ needs.check.outputs.upstream_tag }}" \
+            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
+
+      - name: Apply U880 kernel delta and configure
+        run: |
+          (cd linux-src && patch -p1 --batch --forward < ../kernel/u880-kernel-delta-7.4.patch)
+          cp kernel/u880-7.4.config linux-src/.config
+          RUST_LIB_SRC="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+          LIBCLANG_PATH="$(llvm-config-18 --libdir)"
+          export RUST_LIB_SRC LIBCLANG_PATH
+          echo "RUST_LIB_SRC=$RUST_LIB_SRC" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> "$GITHUB_ENV"
+          make -C linux-src LLVM=-18 ARCH=arm64 LOCALVERSION=-u880e RUST_LIB_SRC="$RUST_LIB_SRC" rustavailable
+          make -C linux-src LLVM=-18 ARCH=arm64 LOCALVERSION=-u880e RUST_LIB_SRC="$RUST_LIB_SRC" olddefconfig
+          grep -q '^CONFIG_RUST=y$' linux-src/.config
+          grep -q '^CONFIG_ANDROID_BINDER_IPC_RUST=y$' linux-src/.config
+
+      - name: Build kernel Image.gz and modules
+        run: |
+          make -C linux-src LLVM=-18 ARCH=arm64 LOCALVERSION=-u880e RUST_LIB_SRC="$RUST_LIB_SRC" -j"$(nproc)" Image Image.gz modules
+          make -C linux-src LLVM=-18 ARCH=arm64 LOCALVERSION=-u880e RUST_LIB_SRC="$RUST_LIB_SRC" INSTALL_MOD_PATH="$PWD/modules-out" INSTALL_MOD_STRIP=1 modules_install
+
+      - name: Compile DTB and package release assets
+        run: |
+          bash scripts/build-dtb-from-dts.sh stage1/dtb2-u880.dtb
+          KREL=$(tr -d '[:space:]' < linux-src/include/config/kernel.release)
+          echo "KREL=$KREL" >> "$GITHUB_ENV"
+          PATH="/usr/sbin:/sbin:$PATH" bash scripts/package-kernel-release.sh \
+            --kernel-dir linux-src \
+            --modules-out modules-out \
+            --dtb stage1/dtb2-u880.dtb \
+            --config linux-src/.config \
+            --out-dir out/release
+          (cd out/release && sha256sum -c SHA256SUMS)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+          IS_PRERELEASE: ${{ needs.check.outputs.is_prerelease }}
+        run: |
+          REL_TAG="kernel-${KREL}"
+          cat > /tmp/release-notes.md <<EOF
+          Prebuilt **GPL-2.0-only** mainline Linux kernel, device tree blob, and stripped kernel modules for the **Alldocube iPlay 70 mini Ultra (U880, Qualcomm SM7675)**, built from upstream Linux \`${UPSTREAM_TAG}\`.
+
+          ### Included assets
+          - \`Image-${KREL}.gz\` — compressed arm64 Linux \`${KREL}\` kernel (\`CONFIG_RUST=y\` / \`rust_binder\` enabled for Waydroid)
+          - \`dtb2-u880.dtb\` — production U880 device tree compiled from \`dts/u880.dts\`
+          - \`modules-${KREL}.tar.zst\` — stripped \`/lib/modules/${KREL}\` (includes the \`fastrpc.ko\` kref/IOVA leak fix for Hexagon NPU and the 3 UFS boot modules)
+          - \`config-${KREL}\` — exact kernel \`.config\` used for this build
+          - \`SHA256SUMS\` — SHA-256 checksums for all assets
+
+          ### No proprietary firmware included
+          This release contains **zero proprietary vendor firmware blobs** and no pre-packed \`boot.img\`. Extract your own firmware from your stock \`U880_B14_V3.0L.1_0311\` image using \`scripts/extract-firmware.sh\`, then pack \`initramfs.cpio.gz\` and \`boot.img\` locally by following **Quick Start Step 4** in \`README.md\`.
+
+          ### Source correspondence (GPL-2.0-only)
+          Built from upstream Linux [\`${UPSTREAM_TAG}\`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/tag/?h=${UPSTREAM_TAG}) + \`kernel/u880-kernel-delta-7.4.patch\` + \`kernel/u880-7.4.config\` + \`dts/u880.dts\` (\`LICENSE\`: GPL-2.0-only).
+          EOF
+
+          ASSETS=(
+            "out/release/Image-${KREL}.gz"
+            "out/release/dtb2-u880.dtb"
+            "out/release/modules-${KREL}.tar.zst"
+            "out/release/config-${KREL}"
+            "out/release/SHA256SUMS"
+          )
+
+          if gh release view "$REL_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$REL_TAG" -R "$GITHUB_REPOSITORY" --clobber "${ASSETS[@]}"
+            PRE_FLAG="--prerelease=false"
+            [ "$IS_PRERELEASE" = "true" ] && PRE_FLAG="--prerelease"
+            gh release edit "$REL_TAG" -R "$GITHUB_REPOSITORY" \
+              --title "Linux ${KREL} Prebuilt Kernel, DTB & Modules" \
+              --notes-file /tmp/release-notes.md \
+              "$PRE_FLAG"
+          else
+            EXTRA_ARGS=()
+            [ "$IS_PRERELEASE" = "true" ] && EXTRA_ARGS+=(--prerelease)
+            gh release create "$REL_TAG" -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Linux ${KREL} Prebuilt Kernel, DTB & Modules" \
+              --notes-file /tmp/release-notes.md \
+              "${EXTRA_ARGS[@]}" \
+              "${ASSETS[@]}"
+          fi

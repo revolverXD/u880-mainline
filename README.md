@@ -176,6 +176,7 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 | `tablet-rootfs/` | mirror of every file on the tablet's root filesystem that we changed (units, udev rules, configs, scripts, QML quick settings); pushed with `scripts/tablet-config.sh` |
 | `power/`, `usb/`, `sensors/` | extra tablet config and patches grouped by area (incl. `iio-sensor-proxy` startup-race patch), with their own notes |
 | `steam/` | **`INSTALL.md`: install native ARM64 Steam, the desktop and gamescope launchers, extra Proton builds (DroidDeck, GE-Proton ARM64)**; `README-arm64.md` = how it was first assembled |
+| `.github/workflows/` | GitHub Actions workflow (`build-kernel-release.yml`) that checks every 6 hours for new Linux `7.4-rc*` / `7.4.x` releases, compiles the kernel with the U880 delta, and publishes prebuilt GPL-2.0 release assets |
 | `scripts/` | build, firmware extraction (`extract-firmware.sh`), release packaging (`package-kernel-release.sh`), safe flashing (`flash-first-boot.sh`, `flash-boot-b-dd.sh`), deploy, NPU/sensor setup (`install-npu-fastrpc.sh`, `install-iio-sensor-proxy-fix.sh`), test and benchmark scripts |
 | `tools/` | helpers & Plasma components: native Kirigami **U880 Tools** Settings KCM (`u880-tools-kcm/`), KDE System Monitor Adreno GPU plugin (`adreno-stats/`), 6-axis DSU/evdev gyro daemon (`u880-gyro/`), Hall lid switch daemon (`u880-hall-lid/`), BLE/audio/rumble tools |
 | `screenshots/` | desktop, U880 Tools, Hexagon NPU Gemma 4 web chat, Quick Settings, and ARM64 Steam/MangoHud screenshots shown above |
@@ -244,7 +245,7 @@ These come from mistakes and a brick on this exact model:
    *(Omitting `--persist` still builds the full 157-file firmware overlay; add `--persist` to carry over factory sensor calibration for auto-rotate and ambient light.)*
 
 4. **Get the Linux `7.4.0-rc4-u880e` kernel, DTB, initramfs & boot images**
-   - **Option A (Fast — Prebuilt Kernel Release, recommended):** download the prebuilt GPL-2.0 kernel, DTB, and stripped modules from [GitHub Releases (`kernel-7.4.0-rc4-u880e`)](https://github.com/OWNER/u880-mainline/releases/tag/kernel-7.4.0-rc4-u880e) instead of compiling Linux (~10 seconds). *(The release ships zero proprietary firmware — your own extracted GPU blobs from Step 3 are packed into `initramfs.cpio.gz` locally.)*
+   - **Option A (Fast — Prebuilt Kernel Release, recommended):** download the prebuilt GPL-2.0 kernel, DTB, and stripped modules from [GitHub Releases (`kernel-7.4.0-rc4-u880e`)](https://github.com/OWNER/u880-mainline/releases/tag/kernel-7.4.0-rc4-u880e) instead of compiling Linux (~10 seconds). New Linux `7.4-rc*` and `7.4.x` stable releases are automatically built by GitHub Actions and published to [GitHub Releases](https://github.com/OWNER/u880-mainline/releases). *(The release ships zero proprietary firmware — your own extracted GPU blobs from Step 3 are packed into `initramfs.cpio.gz` locally.)*
      ```bash
      REL="https://github.com/OWNER/u880-mainline/releases/download/kernel-7.4.0-rc4-u880e"
      mkdir -p prebuilt modules-out stage1/initramfs/lib/modules-ufs
