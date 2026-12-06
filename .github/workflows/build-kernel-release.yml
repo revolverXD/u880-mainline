@@ -147,16 +147,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison flex libelf-dev libssl-dev cpio kmod zstd device-tree-compiler \
-            clang-18 lld-18 llvm-18 libclang-18-dev git patch make python3
+            clang-18 lld-18 llvm-18 libclang-18-dev pkg-config git patch make python3
 
-      - name: Install Rust toolchain and rust-src
+      - name: Install Rust toolchain, rust-src, and bindgen-cli
         run: |
           rustup toolchain install stable --profile minimal --component rust-src
           rustup default stable
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo install --locked bindgen-cli --version 0.72.1
+          bindgen --version
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      - name: Install bindgen-cli
-        uses: taiki-e/install-action@bindgen-cli
 
       - name: Clone upstream Linux ${{ needs.check.outputs.upstream_tag }}
         run: |
