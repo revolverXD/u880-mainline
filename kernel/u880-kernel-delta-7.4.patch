@@ -118174,3 +118174,64 @@
  		if (secondary_adv)
  			cp.evt_properties = cpu_to_le16(LE_EXT_ADV_CONN_IND);
  		else
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -409,7 +409,7 @@
+ 
+ 	if (map->fl) {
+ 		spin_lock(&map->fl->lock);
+-		list_del(&map->node);
++		list_del_init(&map->node);
+ 		spin_unlock(&map->fl->lock);
+ 		map->fl = NULL;
+ 	}
+@@ -1725,6 +1725,11 @@
+ {
+ 	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
+ 	struct fastrpc_channel_ctx *cctx = fl->cctx;
++	struct fastrpc_invoke_ctx *ctx, *n;
++	struct fastrpc_map *map;
++	struct fastrpc_buf *buf, *b;
++	LIST_HEAD(pending);
++	LIST_HEAD(mmaps);
+ 	unsigned long flags;
+ 
+ 	fastrpc_release_current_dsp_process(fl);
+@@ -1733,6 +1738,37 @@
+ 	list_del(&fl->user);
+ 	spin_unlock_irqrestore(&cctx->lock, flags);
+ 
++	/*
++	 * Break the fl -> fl->pending -> ctx -> fl reference cycle left behind
++	 * when an interrupted (-ERESTARTSYS) or timed-out invoke stays queued
++	 * on fl->pending, and unmap remaining DMA-bufs while fl is still alive.
++	 */
++	spin_lock(&fl->lock);
++	list_splice_init(&fl->pending, &pending);
++	list_splice_init(&fl->mmaps, &mmaps);
++	spin_unlock(&fl->lock);
++
++	list_for_each_entry_safe(ctx, n, &pending, node) {
++		list_del_init(&ctx->node);
++		fastrpc_context_put(ctx);
++	}
++
++	while (true) {
++		spin_lock(&fl->lock);
++		map = list_first_entry_or_null(&fl->maps, struct fastrpc_map, node);
++		if (map)
++			list_del_init(&map->node);
++		spin_unlock(&fl->lock);
++		if (!map)
++			break;
++		fastrpc_map_put(map);
++	}
++
++	list_for_each_entry_safe(buf, b, &mmaps, node) {
++		list_del(&buf->node);
++		fastrpc_buf_free(buf);
++	}
++
+ 	fastrpc_session_free(cctx, fl->sctx);
+ 	file->private_data = NULL;
+ 	/* Release the reference taken in fastrpc_device_open */

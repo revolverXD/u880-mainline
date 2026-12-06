@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Check and validate the U880 Qualcomm Hexagon NPU (CDSP + QNN HTP backend).
+# Usage: u880-npu-check [--full]
+set -euo pipefail
+
+export QNN_SDK_ROOT="${QNN_SDK_ROOT:-/opt/qairt}"
+export QAIRT_SDK_ROOT="${QAIRT_SDK_ROOT:-$QNN_SDK_ROOT}"
+export ADSP_LIBRARY_PATH="${ADSP_LIBRARY_PATH:-/usr/share/qcom/u880/dsp/cdsp;/opt/qairt/lib/hexagon-v75/unsigned;/opt/qairt/lib/hexagon-v73/unsigned;/usr/lib/dsp/cdsp}"
+export DSP_LIBRARY_PATH="${DSP_LIBRARY_PATH:-$ADSP_LIBRARY_PATH}"
+export PATH="$QNN_SDK_ROOT/bin/aarch64-oe-linux-gcc11.2:$PATH"
+
+echo "=== Remoteproc & FastRPC ==="
+if [ -r /sys/class/remoteproc/remoteproc2/state ]; then
+    printf 'remoteproc2 (%s): %s\n' \
+        "$(cat /sys/class/remoteproc/remoteproc2/name 2>/dev/null || echo cdsp)" \
+        "$(cat /sys/class/remoteproc/remoteproc2/state 2>/dev/null || echo unknown)"
+fi
+ls -l /dev/fastrpc-cdsp* 2>/dev/null || true
+printf 'cdsprpcd.service: %s\n' "$(systemctl is-active cdsprpcd.service 2>/dev/null || echo inactive)"
+
+PV="$QNN_SDK_ROOT/bin/aarch64-oe-linux-gcc11.2/qnn-platform-validator"
+if [ ! -x "$PV" ]; then
+    echo "QAIRT qnn-platform-validator not installed at $PV" >&2
+    exit 1
+fi
+
+OUT_DIR="/tmp/qnn-pv-$(id -un)"
+mkdir -p "$OUT_DIR"
+
+echo
+echo "=== QNN DSP/HTP Core Version ==="
+"$PV" --backend dsp --coreVersion --targetPath "$OUT_DIR"
+
+echo
+echo "=== QNN DSP/HTP Unit Test ==="
+"$PV" --backend dsp --testBackend --targetPath "$OUT_DIR"
+
+rm -rf "$OUT_DIR"
+
+if [ "${1:-}" = "--full" ] && [ -x /usr/local/bin/fastrpc-healthcheck ]; then
+    echo
+    echo "=== FastRPC Healthcheck (CDSP) ==="
+    fastrpc-healthcheck || true
+fi

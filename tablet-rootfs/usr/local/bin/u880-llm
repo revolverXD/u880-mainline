@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Run local LLMs (default: Gemma 4 E2B Q4_0) on the U880 Hexagon NPU (HTP0) via llama.cpp ggml-hexagon.
+# Usage:
+#   u880-llm devices
+#   u880-llm run "<prompt>" [extra llama-completion args...]
+#   u880-llm chat [extra llama-cli args...]
+#   u880-llm serve [port] [extra llama-server args...]
+#   u880-llm bench [extra llama-bench args...]
+set -euo pipefail
+
+LLAMA_DIR="${LLAMA_DIR:-/opt/llama-hexagon}"
+MODEL="${U880_LLM_MODEL:-$HOME/models/gemma-4-E2B_q4_0-it.gguf}"
+DEV="${U880_LLM_DEVICE:-HTP0}"
+CTX="${U880_LLM_CTX:-4096}"
+
+export LD_LIBRARY_PATH="$LLAMA_DIR/lib:/usr/local/lib:${LD_LIBRARY_PATH:-}"
+export ADSP_LIBRARY_PATH="$LLAMA_DIR/lib;/usr/share/qcom/u880/dsp/cdsp;/usr/lib/dsp/cdsp"
+export DSP_LIBRARY_PATH="$ADSP_LIBRARY_PATH"
+export GGML_HEXAGON_DEVICES="$DEV"
+export GGML_HEXAGON_OPPOLL="${GGML_HEXAGON_OPPOLL:-1}"
+export GGML_HEXAGON_MBUF="${GGML_HEXAGON_MBUF:-256M}"
+export GGML_HEXAGON_NHMX="${GGML_HEXAGON_NHMX:-0}"
+
+if [ ! -d "$LLAMA_DIR/bin" ]; then
+    echo "llama.cpp Hexagon runtime not installed at $LLAMA_DIR" >&2
+    exit 1
+fi
+
+require_model() {
+    if [ ! -f "$MODEL" ]; then
+        echo "Model not found: $MODEL (override with U880_LLM_MODEL=... or -m <path>)" >&2
+        exit 1
+    fi
+}
+
+cmd="${1:-help}"
+[ "$#" -gt 0 ] && shift || true
+
+case "$cmd" in
+    devices)
+        exec "$LLAMA_DIR/bin/llama-cli" --list-devices
+        ;;
+    run)
+        require_model
+        prompt="${1:-Hello!}"
+        [ "$#" -gt 0 ] && shift || true
+        if [ -x "$LLAMA_DIR/bin/llama-completion" ]; then
+            exec "$LLAMA_DIR/bin/llama-completion" -m "$MODEL" --device "$DEV" -ngl 99 -fa on -c "$CTX" -b 256 -ub 256 --no-host -n 192 -no-cnv -p "$prompt" "$@"
+        else
+            exec "$LLAMA_DIR/bin/llama-cli" -m "$MODEL" --device "$DEV" -ngl 99 -fa on -c "$CTX" -b 256 -ub 256 --no-host -n 192 -st -p "$prompt" "$@"
+        fi
+        ;;
+    chat)
+        require_model
+        exec "$LLAMA_DIR/bin/llama-cli" -m "$MODEL" --device "$DEV" -ngl 99 -fa on -c "$CTX" -b 256 -ub 256 --no-host "$@"
+        ;;
+    serve)
+        require_model
+        port="8080"
+        if [ "${1:-}" -eq "${1:-}" ] 2>/dev/null; then
+            port="$1"
+            shift
+        fi
+        exec "$LLAMA_DIR/bin/llama-server" -m "$MODEL" --device "$DEV" -ngl 99 -fa on -c "$CTX" -b 256 -ub 256 --no-host --host 127.0.0.1 --port "$port" "$@"
+        ;;
+    bench)
+        require_model
+        exec "$LLAMA_DIR/bin/llama-bench" -m "$MODEL" -dev "$DEV" -ngl 99 -fa 1 -b 256 -ub 256 --no-host 1 -p 128 -n 64 -r 2 "$@"
+        ;;
+    *)
+        echo "Usage: $0 <devices | run <prompt> | chat | serve [port] | bench>" >&2
+        exit 2
+        ;;
+esac

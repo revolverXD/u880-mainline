@@ -1,0 +1,20 @@
+[Unit]
+Description=Qualcomm CDSP FastRPC Daemon (U880 Hexagon NPU)
+After=dev-fastrpc\x2dcdsp.device dev-fastrpc\x2dcdsp\x2dsecure.device
+ConditionPathExists=|/dev/fastrpc-cdsp
+ConditionPathExists=|/dev/fastrpc-cdsp-secure
+
+[Service]
+Type=simple
+User=fastrpc
+Group=fastrpc
+Environment="DSP_LIBRARY_PATH=/opt/llama-hexagon/lib;/usr/share/qcom/u880/dsp/cdsp;/opt/qairt/lib/hexagon-v75/unsigned;/opt/qairt/lib/hexagon-v73/unsigned;/usr/lib/dsp/cdsp"
+Environment="ADSP_LIBRARY_PATH=/opt/llama-hexagon/lib;/usr/share/qcom/u880/dsp/cdsp;/opt/qairt/lib/hexagon-v75/unsigned;/opt/qairt/lib/hexagon-v73/unsigned;/usr/lib/dsp/cdsp"
+ExecStart=/usr/local/sbin/cdsprpcd
+Restart=on-failure
+RestartSec=2
+RestartForceExitStatus=SIGTERM
+RestartPreventExitStatus=32
+
+[Install]
+WantedBy=multi-user.target
