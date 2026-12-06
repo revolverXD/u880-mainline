@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Switch U880 TuneD/PowerProfiles mode between power-saver, balanced, and performance.
+# Usage: u880-perf-mode <get|set <power-saver|balanced|performance>|status>
+set -euo pipefail
+
+get_profile() {
+    local val=""
+    if val=$(busctl get-property org.freedesktop.UPower.PowerProfiles \
+        /org/freedesktop/UPower/PowerProfiles \
+        org.freedesktop.UPower.PowerProfiles ActiveProfile 2>/dev/null); then
+        val="${val#s \"}"
+        val="${val%\"}"
+    elif val=$(busctl get-property net.hadess.PowerProfiles \
+        /net/hadess/PowerProfiles \
+        net.hadess.PowerProfiles ActiveProfile 2>/dev/null); then
+        val="${val#s \"}"
+        val="${val%\"}"
+    elif command -v tuned-adm >/dev/null 2>&1; then
+        val=$(tuned-adm active 2>/dev/null | sed -n 's/^Current active profile: //p')
+        val="${val#u880-}"
+    fi
+
+    case "$val" in
+        power-saver|balanced|performance)
+            printf '%s\n' "$val"
+            ;;
+        *)
+            printf 'balanced\n'
+            ;;
+    esac
+}
+
+set_profile() {
+    local raw="${1:-}"
+    local profile=""
+    case "${raw,,}" in
+        power-saver|powersaver|power-saving|powersaving|saver)
+            profile="power-saver"
+            ;;
+        balanced|normal)
+            profile="balanced"
+            ;;
+        performance|perf)
+            profile="performance"
+            ;;
+        *)
+            echo "Invalid performance mode '$raw' (expected power-saver, balanced, or performance)" >&2
+            return 1
+            ;;
+    esac
+
+    if ! busctl set-property org.freedesktop.UPower.PowerProfiles \
+        /org/freedesktop/UPower/PowerProfiles \
+        org.freedesktop.UPower.PowerProfiles ActiveProfile s "$profile" 2>/dev/null; then
+        if ! busctl set-property net.hadess.PowerProfiles \
+            /net/hadess/PowerProfiles \
+            net.hadess.PowerProfiles ActiveProfile s "$profile" 2>/dev/null; then
+            if command -v tuned-adm >/dev/null 2>&1; then
+                tuned-adm profile "u880-$profile" >/dev/null
+            else
+                echo "Failed to set PowerProfiles active profile" >&2
+                return 1
+            fi
+        fi
+    fi
+
+    printf '%s\n' "$profile"
+}
+
+cmd="${1:-get}"
+case "$cmd" in
+    get)
+        get_profile
+        ;;
+    set)
+        set_profile "${2:-}"
+        ;;
+    status)
+        printf 'profile=%s\n' "$(get_profile)"
+        ;;
+    *)
+        echo "Usage: $0 <get|set <power-saver|balanced|performance>|status>" >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,43 @@
+{
+  "output": {
+    "blocklist": [],
+    "plugins_order": ["equalizer#0", "bass_enhancer#0", "limiter#0"],
+    "equalizer#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "mode": "IIR",
+      "num-bands": 3,
+      "split-channels": false,
+      "left": {
+        "band0": {"type": "Hi-pass", "mode": "RLC (BT)", "slope": "x2", "frequency": 110.0, "gain": 0.0, "q": 0.71, "solo": false, "mute": false},
+        "band1": {"type": "Bell", "mode": "RLC (BT)", "slope": "x1", "frequency": 170.0, "gain": 4.5, "q": 1.1, "solo": false, "mute": false},
+        "band2": {"type": "Bell", "mode": "RLC (BT)", "slope": "x1", "frequency": 360.0, "gain": 1.5, "q": 1.2, "solo": false, "mute": false}
+      },
+      "right": {
+        "band0": {"type": "Hi-pass", "mode": "RLC (BT)", "slope": "x2", "frequency": 110.0, "gain": 0.0, "q": 0.71, "solo": false, "mute": false},
+        "band1": {"type": "Bell", "mode": "RLC (BT)", "slope": "x1", "frequency": 170.0, "gain": 4.5, "q": 1.1, "solo": false, "mute": false},
+        "band2": {"type": "Bell", "mode": "RLC (BT)", "slope": "x1", "frequency": 360.0, "gain": 1.5, "q": 1.2, "solo": false, "mute": false}
+      }
+    },
+    "bass_enhancer#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "amount": 3.5,
+      "harmonics": 6.5,
+      "scope": 160.0,
+      "floor": 90.0,
+      "floor-active": true,
+      "blend": 0.0
+    },
+    "limiter#0": {
+      "bypass": false,
+      "input-gain": 0.0,
+      "output-gain": 0.0,
+      "mode": "Herm Wide",
+      "threshold": -1.0,
+      "release": 5.0
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "U880 Mainline"
+            }
+        ],
+        "Description": "Switch display refresh rate between 60, 90, and 144 Hz",
+        "Icon": "video-display",
+        "Id": "org.u880.quicksetting.refreshrate",
+        "License": "GPL-2.0-or-later",
+        "Name": "Refresh Rate"
+    }
+}

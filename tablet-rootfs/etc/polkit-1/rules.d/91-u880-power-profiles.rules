@@ -1,0 +1,8 @@
+// Allow wheel group users to switch TuneD / PowerProfiles without a password prompt.
+polkit.addRule(function(action, subject) {
+    if ((action.id === "org.freedesktop.UPower.PowerProfiles.switch-profile" ||
+         action.id === "net.hadess.PowerProfiles.switch-profile") &&
+        subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

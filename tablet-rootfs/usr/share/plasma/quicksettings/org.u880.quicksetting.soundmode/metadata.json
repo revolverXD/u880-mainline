@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "U880 Mainline"
+            }
+        ],
+        "Description": "Choose EasyEffects audio preset",
+        "Icon": "view-media-equalizer",
+        "Id": "org.u880.quicksetting.soundmode",
+        "License": "GPL-2.0-or-later",
+        "Name": "Sound Mode"
+    }
+}

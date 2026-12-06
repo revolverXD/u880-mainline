@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Helper called by TuneD U880 power profiles to apply display refresh rate and Wi-Fi power-save.
+# Helper called by TuneD U880 power profiles to apply CPU/GPU/UFS clocks and Wi-Fi power-save.
+# Display refresh rate is controlled independently by u880-refresh-rate.
 # Usage: u880-power-profile <power-saver|balanced|performance> <start|stop>
 set -u
 
@@ -11,7 +12,6 @@ ACTION="${2:-start}"
 
 case "$PROFILE" in
   power-saver)
-    HZ=60
     # Keep Wi-Fi PS off: WCN6750 drops incoming ARP packets in power_save mode (NOTES.md:555 / 30-u880-wifi-powersave.conf).
     WIFI_PS=off
     P0_MIN=364800;  P0_MAX=1478400
@@ -21,7 +21,6 @@ case "$PROFILE" in
     UFS_H8=5000
     ;;
   balanced)
-    HZ=144
     WIFI_PS=off
     P0_MIN=364800;  P0_MAX=1900800
     P3_MIN=480000;  P3_MAX=2611200
@@ -30,7 +29,6 @@ case "$PROFILE" in
     UFS_H8=50000
     ;;
   performance)
-    HZ=144
     WIFI_PS=off
     P0_MIN=1113600; P0_MAX=1900800
     P3_MIN=1401600; P3_MAX=2611200
@@ -72,22 +70,6 @@ fi
 # Wi-Fi power save (non-fatal if wlan0 is absent)
 if [ -d /sys/class/net/wlan0 ] && command -v iw >/dev/null 2>&1; then
   iw dev wlan0 set power_save "$WIFI_PS" 2>/dev/null || true
-fi
-
-# Display refresh rate via active Plasma Wayland session (only when screen is ON; non-fatal if no session is running)
-if [ "$(cat /sys/class/backlight/u880-backlight/bl_power 2>/dev/null || echo 0)" = "0" ]; then
-  for sock in /run/user/[0-9]*/wayland-[0-9]; do
-    [ -S "$sock" ] || continue
-    RDIR=$(dirname "$sock")
-    WD=$(basename "$sock")
-    UID_NUM=$(basename "$RDIR")
-    USER_NAME=$(id -nu "$UID_NUM" 2>/dev/null) || continue
-    [ -S "$RDIR/bus" ] || continue
-    su -s /bin/sh "$USER_NAME" -c \
-      "QT_QPA_PLATFORM=wayland WAYLAND_DISPLAY=$WD XDG_RUNTIME_DIR=$RDIR DBUS_SESSION_BUS_ADDRESS=unix:path=$RDIR/bus kscreen-doctor output.DSI-1.mode.1600x2560@$HZ" \
-      >/dev/null 2>&1 || true
-    break
-  done
 fi
 
 exit 0

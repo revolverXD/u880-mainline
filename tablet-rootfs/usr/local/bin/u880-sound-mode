@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Manage EasyEffects sound mode presets and global bypass for U880.
+# Usage: u880-sound-mode <list|get|set <Off|PresetName>|status|init>
+set -euo pipefail
+
+PRESET_SRC_DIR="/usr/share/u880/easyeffects-presets"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}"
+PRESET_DIR="$DATA_DIR/easyeffects/output"
+STATE_FILE="$STATE_DIR/u880-sound-mode"
+SERVICE_UNIT="u880-easyeffects.service"
+
+ensure_session_env() {
+    local uid="${UID:-$(id -u)}"
+    local rdir="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+    if [ -d "$rdir" ]; then
+        export XDG_RUNTIME_DIR="$rdir"
+        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$rdir/bus" ]; then
+            export DBUS_SESSION_BUS_ADDRESS="unix:path=$rdir/bus"
+        fi
+        if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+            local sock
+            for sock in "$rdir"/wayland-[0-9]; do
+                if [ -S "$sock" ]; then
+                    export WAYLAND_DISPLAY="$(basename "$sock")"
+                    break
+                fi
+            done
+        fi
+    fi
+}
+
+seed_presets() {
+    mkdir -p "$PRESET_DIR" "$STATE_DIR"
+    if [ -d "$PRESET_SRC_DIR" ]; then
+        local f base
+        for f in "$PRESET_SRC_DIR"/*.json; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            if [ ! -e "$PRESET_DIR/$base" ]; then
+                cp "$f" "$PRESET_DIR/$base"
+            fi
+        done
+    fi
+}
+
+wait_for_easyeffects() {
+    local i
+    for i in $(seq 1 30); do
+        if easyeffects -b 3 >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+
+ensure_service() {
+    ensure_session_env
+    if ! systemctl --user is-active --quiet "$SERVICE_UNIT"; then
+        systemctl --user start "$SERVICE_UNIT"
+    fi
+    wait_for_easyeffects
+}
+
+list_presets() {
+    seed_presets
+    printf 'Off\n'
+    local f
+    while IFS= read -r -d '' f; do
+        basename "$f" .json
+    done < <(find "$PRESET_DIR" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null | LC_ALL=C sort -z)
+}
+
+get_active() {
+    seed_presets
+    ensure_session_env
+
+    if ! systemctl --user is-active --quiet "$SERVICE_UNIT"; then
+        printf 'Off\n'
+        return 0
+    fi
+
+    local bypass=""
+    bypass=$(easyeffects -b 3 2>/dev/null | tr -d '[:space:]' || true)
+    if [ "$bypass" = "1" ]; then
+        printf 'Off\n'
+        return 0
+    fi
+
+    local active=""
+    active=$(easyeffects -a output 2>/dev/null | sed '/^$/d' | head -n 1 || true)
+    if [ -z "$active" ] && [ -f "$STATE_FILE" ]; then
+        active=$(head -n 1 "$STATE_FILE" 2>/dev/null || true)
+    fi
+
+    if [ -n "$active" ] && [ "$active" != "Off" ] && [ -f "$PRESET_DIR/$active.json" ]; then
+        printf '%s\n' "$active"
+    elif [ "$bypass" = "2" ] && [ -n "$active" ] && [ -f "$PRESET_DIR/$active.json" ]; then
+        printf '%s\n' "$active"
+    else
+        printf 'Off\n'
+    fi
+}
+
+set_mode() {
+    local target="${1:-}"
+    if [ -z "$target" ]; then
+        echo "Missing mode argument (Off or preset name)" >&2
+        return 1
+    fi
+
+    seed_presets
+    ensure_service || {
+        echo "EasyEffects service did not become ready" >&2
+        return 1
+    }
+
+    if [ "$target" = "Off" ] || [ "$target" = "off" ]; then
+        easyeffects -b 1 >/dev/null
+        printf 'Off\n' > "$STATE_FILE"
+        printf 'Off\n'
+        return 0
+    fi
+
+    if [ ! -f "$PRESET_DIR/$target.json" ]; then
+        echo "EasyEffects preset '$target' not found in $PRESET_DIR" >&2
+        return 1
+    fi
+
+    easyeffects -l "$target" >/dev/null
+    easyeffects -b 2 >/dev/null
+    printf '%s\n' "$target" > "$STATE_FILE"
+    printf '%s\n' "$target"
+}
+
+init_service() {
+    seed_presets
+    ensure_session_env
+    wait_for_easyeffects || exit 0
+    local saved="Off"
+    if [ -f "$STATE_FILE" ]; then
+        saved=$(head -n 1 "$STATE_FILE" 2>/dev/null || echo "Off")
+    fi
+    if [ -n "$saved" ] && [ "$saved" != "Off" ] && [ -f "$PRESET_DIR/$saved.json" ]; then
+        easyeffects -l "$saved" >/dev/null 2>&1 || true
+        easyeffects -b 2 >/dev/null 2>&1 || true
+    else
+        easyeffects -b 1 >/dev/null 2>&1 || true
+        printf 'Off\n' > "$STATE_FILE"
+    fi
+}
+
+cmd="${1:-get}"
+case "$cmd" in
+    list)
+        list_presets
+        ;;
+    get)
+        get_active
+        ;;
+    set)
+        shift
+        set_mode "$*"
+        ;;
+    status)
+        active=$(get_active)
+        printf 'active=%s\n' "$active"
+        while IFS= read -r p; do
+            printf 'preset=%s\n' "$p"
+        done < <(list_presets)
+        ;;
+    init)
+        init_service
+        ;;
+    *)
+        echo "Usage: $0 <list|get|set <Off|PresetName>|status|init>" >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "U880 Mainline"
+            }
+        ],
+        "Description": "Switch U880 performance mode between Power Saving, Normal, and Performance",
+        "Icon": "speedometer",
+        "Id": "org.u880.quicksetting.perfmode",
+        "License": "GPL-2.0-or-later",
+        "Name": "Performance"
+    }
+}
