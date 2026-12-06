@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# On-demand "Send Audio to PC" mode (A2DP Source-only) for U880.
+# Unregisters local A2DP Sink endpoints so desktop PCs (NixOS, Linux, Windows, macOS)
+# treat U880 as an audio source rather than a Bluetooth speaker.
+set -euo pipefail
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d"
+CONF_FILE="$CONF_DIR/98-u880-bt-audio-send.conf"
+A2DP_SINK_UUID="0000110b-0000-1000-8000-00805f9b34fb"
+
+usage() {
+    cat <<'EOF'
+Usage: u880-bt-audio-send <start|stop|reconnect|list-targets|status> [options]
+
+Commands:
+  start [--device <MAC>]
+      Enable A2DP Source-only mode and optionally connect/route audio to <MAC>.
+  stop [--device <MAC>]
+      Restore normal dual-role PC Bluetooth mode (and optionally disconnect <MAC>).
+  reconnect <MAC>
+      Disconnect and reconnect <MAC> using A2DP Sink profile, then set default sink.
+  list-targets
+      List paired Bluetooth devices with Audio Sink (0x110b), computers first.
+  status
+      Show whether Send Audio to PC mode is currently enabled.
+EOF
+}
+
+restart_wireplumber() {
+    systemctl --user restart wireplumber.service
+    sleep 1.5
+}
+
+find_bt_sink_id() {
+    local mac_us="${1//:/_}"
+    local target_node="bluez_output.${mac_us}"
+    if command -v pw-dump >/dev/null 2>&1; then
+        pw-dump | python3 -c '
+import json, sys
+needle = sys.argv[1]
+try:
+    objs = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for obj in objs:
+    props = obj.get("info", {}).get("props", {})
+    name = props.get("node.name", "")
+    if name == needle or name.startswith(needle + "."):
+        if props.get("media.class") == "Audio/Sink":
+            print(obj["id"])
+            sys.exit(0)
+' "$target_node"
+    fi
+}
+
+connect_and_route() {
+    local mac="$1"
+    local mac_us="${mac//:/_}"
+    local dev_path="/org/bluez/hci0/dev_${mac_us}"
+
+    bluetoothctl disconnect "$mac" >/dev/null 2>&1 || true
+    sleep 1.5
+
+    if ! busctl call org.bluez "$dev_path" org.bluez.Device1 ConnectProfile s "$A2DP_SINK_UUID" >/dev/null 2>&1; then
+        bluetoothctl connect "$mac" >/dev/null 2>&1 || true
+    fi
+
+    local sink_id=""
+    local i
+    for i in $(seq 1 16); do
+        sink_id="$(find_bt_sink_id "$mac" || true)"
+        if [[ -n "$sink_id" ]]; then
+            wpctl set-default "$sink_id" >/dev/null 2>&1 || true
+            echo "Connected and routed default audio sink to $mac (PipeWire sink $sink_id)."
+            return 0
+        fi
+        sleep 0.5
+    done
+
+    echo "Warning: connected to $mac, but no PipeWire bluez_output sink appeared within 8s." >&2
+    return 1
+}
+
+cmd_start() {
+    local mac=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --device)
+                mac="${2:?--device requires a Bluetooth MAC address}"
+                shift 2
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "Unknown option: $1" >&2
+                usage >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    mkdir -p "$CONF_DIR"
+    cat > "$CONF_FILE" <<'EOF'
+# Temporary on-demand "Send Audio to PC" mode (managed by u880-bt-audio-send).
+monitor.bluez.properties = {
+  override.bluez5.roles = [ a2dp_source bap_source bap_bcast_source hfp_ag ]
+}
+EOF
+
+    restart_wireplumber
+    echo "Send Audio to PC mode enabled (A2DP Source-only)."
+
+    if [[ -n "$mac" ]]; then
+        connect_and_route "$mac"
+    fi
+}
+
+cmd_stop() {
+    local mac=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --device)
+                mac="${2:?--device requires a Bluetooth MAC address}"
+                shift 2
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "Unknown option: $1" >&2
+                usage >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    local changed=0
+    if [[ -f "$CONF_FILE" ]]; then
+        rm -f "$CONF_FILE"
+        changed=1
+    fi
+
+    if [[ -n "$mac" ]]; then
+        bluetoothctl disconnect "$mac" >/dev/null 2>&1 || true
+    fi
+
+    if [[ "$changed" -eq 1 ]]; then
+        restart_wireplumber
+        echo "Send Audio to PC mode disabled; normal PC Bluetooth roles restored."
+    else
+        echo "Send Audio to PC mode is already disabled."
+    fi
+}
+
+cmd_reconnect() {
+    local mac="${1:?reconnect requires a Bluetooth MAC address}"
+    connect_and_route "$mac"
+}
+
+cmd_list_targets() {
+    local lines
+    lines="$(bluetoothctl devices Paired 2>/dev/null || true)"
+    if [[ -z "$lines" ]]; then
+        lines="$(bluetoothctl devices 2>/dev/null || true)"
+    fi
+
+    python3 -c '
+import subprocess, sys
+
+sink_uuid = "0000110b-0000-1000-8000-00805f9b34fb"
+rows = []
+for raw in sys.stdin:
+    parts = raw.strip().split(None, 2)
+    if len(parts) < 2 or parts[0] != "Device":
+        continue
+    mac = parts[1]
+    fallback_name = parts[2] if len(parts) > 2 else mac
+    try:
+        info = subprocess.check_output(["bluetoothctl", "info", mac], text=True, timeout=3)
+    except Exception:
+        continue
+    if sink_uuid not in info:
+        continue
+    name = fallback_name
+    icon = "unknown"
+    connected = "no"
+    for line in info.splitlines():
+        s = line.strip()
+        if s.startswith("Alias:"):
+            name = s.split(":", 1)[1].strip()
+        elif s.startswith("Name:") and name == fallback_name:
+            name = s.split(":", 1)[1].strip()
+        elif s.startswith("Icon:"):
+            icon = s.split(":", 1)[1].strip()
+        elif s.startswith("Connected:"):
+            connected = s.split(":", 1)[1].strip()
+    is_pc = 0 if icon == "computer" else 1
+    is_conn = 0 if connected == "yes" else 1
+    rows.append((is_pc, is_conn, name.lower(), mac, name, icon, connected))
+
+rows.sort()
+for _, _, _, mac, name, icon, connected in rows:
+    print(f"{mac}\t{name}\t{icon}\t{connected}")
+' <<< "$lines"
+}
+
+cmd_status() {
+    if [[ -f "$CONF_FILE" ]]; then
+        echo "Send-to-PC: ON ($CONF_FILE)"
+    else
+        echo "Send-to-PC: OFF"
+    fi
+    if command -v wpctl >/dev/null 2>&1; then
+        wpctl status | awk '/Sinks:/{flag=1} /Sources:/{flag=0} flag'
+    fi
+}
+
+case "${1:-}" in
+    start)
+        shift
+        cmd_start "$@"
+        ;;
+    stop)
+        shift
+        cmd_stop "$@"
+        ;;
+    reconnect)
+        shift
+        cmd_reconnect "$@"
+        ;;
+    list-targets)
+        cmd_list_targets
+        ;;
+    status)
+        cmd_status
+        ;;
+    -h|--help|"")
+        usage
+        exit 0
+        ;;
+    *)
+        echo "Unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,9 @@
+[Unit]
+Description=U880 Bluetooth Send Audio to PC mode (A2DP Source-only)
+After=pipewire.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/u880-bt-audio-send start
+ExecStop=/usr/local/bin/u880-bt-audio-send stop

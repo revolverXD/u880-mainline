@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Send Audio to PC
+GenericName=Bluetooth Audio Sender
+Comment=Send tablet audio over Bluetooth to a desktop PC
+Exec=/usr/local/bin/u880-bt-audio-send-ui
+Icon=audio-speakers
+Terminal=false
+Categories=AudioVideo;Audio;Settings;
+Keywords=bluetooth;audio;pc;desktop;a2dp;sender;nixos;
