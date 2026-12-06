@@ -316,6 +316,29 @@ KCM.SimpleKCM {
             id: npuPage
             spacing: 0
 
+            function collectLlmConfig() {
+                const parsedPort = parseInt(portField.text, 10)
+                const portVal = (!isNaN(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535)
+                    ? parsedPort : 8080
+                return {
+                    modelsDir: modelsDirField.text,
+                    modelPath: modelCombo.currentValue ? modelCombo.currentValue : kcm.llmServerModel,
+                    lazyLoad: lazyLoadSwitch.checked,
+                    idleSeconds: idleCombo.currentValue !== undefined ? idleCombo.currentValue : kcm.llmIdleSeconds,
+                    reasoning: reasoningCombo.currentValue ? reasoningCombo.currentValue : kcm.llmReasoning,
+                    ctx: ctxCombo.currentValue ? ctxCombo.currentValue : kcm.llmServerCtx,
+                    flashAttn: flashAttnCombo.currentValue ? flashAttnCombo.currentValue : kcm.llmFlashAttn,
+                    kvCache: kvCacheCombo.currentValue ? kvCacheCombo.currentValue : kcm.llmKvCache,
+                    parallel: parallelCombo.currentValue ? parallelCombo.currentValue : kcm.llmParallel,
+                    port: portVal,
+                    lanAccess: lanSwitch.checked,
+                    webUi: webUiSwitch.checked,
+                    jinja: jinjaSwitch.checked,
+                    hfToken: hfTokenField.text,
+                    extraArgs: extraArgsField.text
+                }
+            }
+
             Kirigami.InlineMessage {
                 Layout.fillWidth: true
                 Layout.margins: Kirigami.Units.largeSpacing
@@ -365,33 +388,105 @@ KCM.SimpleKCM {
                     description: kcm.llmServerBusy
                         ? i18n("Updating u880-llm-server.service…")
                         : (kcm.llmServerOn
-                            ? i18n("Serving on http://127.0.0.1:%1 (Web Chat & OpenAI API)", kcm.llmServerPort)
-                            : (kcm.npuModels.length > 0
-                                ? i18n("Off — start to run local Gemma 4 Web Chat & API on NPU")
-                                : i18n("No .gguf models found in ~/models")))
+                            ? i18n("Serving on http://%1:%2", kcm.llmLanAccess ? "0.0.0.0" : "127.0.0.1", kcm.llmServerPort)
+                            : ((lazyLoadSwitch.checked || kcm.npuModels.length > 0 || extraArgsField.text.trim().length > 0)
+                                ? i18n("Off — start to run local llama.cpp server on NPU")
+                                : i18n("No .gguf models found in Models Directory")))
                     enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
-                             && (kcm.llmServerOn || (kcm.npuReady && kcm.npuModels.length > 0))
+                             && (kcm.llmServerOn
+                                 || (kcm.npuReady && (lazyLoadSwitch.checked || kcm.npuModels.length > 0 || extraArgsField.text.trim().length > 0)))
                     checked: kcm.llmServerOn
-                    onToggled: {
-                        const modelPath = modelCombo.currentValue ? modelCombo.currentValue : kcm.llmServerModel
-                        const ctxVal = ctxCombo.currentValue ? ctxCombo.currentValue : kcm.llmServerCtx
-                        const parsedPort = parseInt(portField.text, 10)
-                        const portVal = (!isNaN(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535)
-                            ? parsedPort : 8080
-                        kcm.setLlmServer(checked, modelPath, ctxVal, portVal)
-                    }
+                    onToggled: kcm.setLlmServer(checked, npuPage.collectLlmConfig())
                 }
 
                 FormCard.FormDelegateSeparator {
-                    visible: kcm.llmServerOn && !kcm.llmServerBusy
+                    visible: kcm.llmServerOn && !kcm.llmServerBusy && kcm.llmWebUi
                 }
 
                 FormCard.FormButtonDelegate {
                     text: i18n("Open Web Chat")
                     description: i18n("Launch browser at http://127.0.0.1:%1", kcm.llmServerPort)
                     icon.name: "internet-web-browser"
-                    visible: kcm.llmServerOn && !kcm.llmServerBusy
+                    visible: kcm.llmServerOn && !kcm.llmServerBusy && kcm.llmWebUi
                     onClicked: Qt.openUrlExternally("http://127.0.0.1:" + kcm.llmServerPort)
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormButtonDelegate {
+                    text: kcm.llmServerOn ? i18n("Apply & Restart Server") : i18n("Save Settings")
+                    description: kcm.llmServerOn
+                        ? i18n("Write settings to llm-server.env and restart the running server")
+                        : i18n("Write settings to ~/.config/u880/llm-server.env")
+                    icon.name: kcm.llmServerOn ? "view-refresh" : "document-save"
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                    onClicked: {
+                        const cfg = npuPage.collectLlmConfig()
+                        if (kcm.llmServerOn) {
+                            kcm.restartLlmServer(cfg)
+                        } else {
+                            kcm.saveLlmConfig(cfg)
+                        }
+                    }
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormSwitchDelegate {
+                    text: i18n("Start on Boot")
+                    description: kcm.llmStartOnBoot
+                        ? i18n("u880-llm-server.service enabled for graphical user login")
+                        : i18n("Manual start only")
+                    checked: kcm.llmStartOnBoot
+                    enabled: !kcm.llmServerBusy
+                    onToggled: kcm.setLlmStartOnBoot(checked, npuPage.collectLlmConfig())
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormSwitchDelegate {
+                    id: lazyLoadSwitch
+                    text: i18n("Start Without Loading Model (On-Demand)")
+                    description: i18n("Router mode (--models-dir): 0 NPU RAM at startup, loads models on request")
+                    checked: kcm.llmLazyLoad
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: idleCombo
+                    text: i18n("Unload Model When Idle")
+                    description: i18n("Put server to sleep / release memory after inactivity (--sleep-idle-seconds)")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: 0, label: i18n("Off") },
+                        { val: 60, label: i18n("1 minute") },
+                        { val: 300, label: i18n("5 minutes") },
+                        { val: 600, label: i18n("10 minutes") },
+                        { val: 1800, label: i18n("30 minutes") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.llmIdleSeconds)
+                        return idx >= 0 ? idx : 0
+                    }
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+            }
+
+            FormCard.FormHeader {
+                title: i18n("Model & Storage")
+            }
+
+            FormCard.FormCard {
+                FormCard.FormTextFieldDelegate {
+                    id: modelsDirField
+                    label: i18n("Models Directory")
+                    placeholderText: "~/models"
+                    text: kcm.llmModelsDir
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                    onEditingFinished: kcm.scanModelsDir(text)
                 }
 
                 FormCard.FormDelegateSeparator {}
@@ -399,6 +494,11 @@ KCM.SimpleKCM {
                 FormCard.FormComboBoxDelegate {
                     id: modelCombo
                     text: i18n("Model")
+                    description: lazyLoadSwitch.checked
+                        ? i18n("Ignored in on-demand mode — all models in Models Directory are available")
+                        : (kcm.npuModels.length > 0
+                            ? i18n("Selected GGUF model preloaded at server start")
+                            : i18n("No .gguf files found in %1", kcm.llmModelsDir))
                     textRole: "label"
                     valueRole: "path"
                     model: kcm.npuModels
@@ -406,7 +506,41 @@ KCM.SimpleKCM {
                         const idx = model.findIndex(item => item.path === kcm.llmServerModel)
                         return idx >= 0 ? idx : 0
                     }
-                    enabled: !kcm.llmServerOn && !kcm.llmServerBusy && !kcm.npuActionBusy && kcm.npuModels.length > 0
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy && !lazyLoadSwitch.checked && kcm.npuModels.length > 0
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormPasswordFieldDelegate {
+                    id: hfTokenField
+                    label: i18n("Hugging Face Token (HF_TOKEN)")
+                    placeholderText: i18n("Optional — saved locally with 0600 permissions")
+                    text: kcm.llmHfToken
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+            }
+
+            FormCard.FormHeader {
+                title: i18n("Inference & Server Flags")
+            }
+
+            FormCard.FormCard {
+                FormCard.FormComboBoxDelegate {
+                    id: reasoningCombo
+                    text: i18n("Reasoning / Thinking")
+                    description: i18n("Controls --reasoning flag (auto detects from model chat template)")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: "auto", label: i18n("Auto (template default)") },
+                        { val: "on", label: i18n("On") },
+                        { val: "off", label: i18n("Off") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.llmReasoning)
+                        return idx >= 0 ? idx : 0
+                    }
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
                 }
 
                 FormCard.FormDelegateSeparator {}
@@ -419,13 +553,72 @@ KCM.SimpleKCM {
                     model: [
                         { val: 2048, label: i18n("2048 tokens") },
                         { val: 4096, label: i18n("4096 tokens") },
-                        { val: 8192, label: i18n("8192 tokens") }
+                        { val: 8192, label: i18n("8192 tokens") },
+                        { val: 16384, label: i18n("16384 tokens") },
+                        { val: 32768, label: i18n("32768 tokens") }
                     ]
                     currentIndex: {
                         const idx = model.findIndex(item => item.val === kcm.llmServerCtx)
                         return idx >= 0 ? idx : 1
                     }
-                    enabled: !kcm.llmServerOn && !kcm.llmServerBusy && !kcm.npuActionBusy
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: flashAttnCombo
+                    text: i18n("Flash Attention (-fa)")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: "on", label: i18n("On (recommended for HTP0)") },
+                        { val: "auto", label: i18n("Auto") },
+                        { val: "off", label: i18n("Off") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.llmFlashAttn)
+                        return idx >= 0 ? idx : 0
+                    }
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: kvCacheCombo
+                    text: i18n("KV Cache Quantization (-ctk / -ctv)")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: "f16", label: i18n("FP16 (default)") },
+                        { val: "q8_0", label: i18n("Q8_0 (smaller KV cache)") },
+                        { val: "q4_0", label: i18n("Q4_0 (minimum RAM)") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.llmKvCache)
+                        return idx >= 0 ? idx : 0
+                    }
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: parallelCombo
+                    text: i18n("Parallel Slots (-np)")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: 1, label: i18n("1 slot") },
+                        { val: 2, label: i18n("2 slots") },
+                        { val: 4, label: i18n("4 slots") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.llmParallel)
+                        return idx >= 0 ? idx : 0
+                    }
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
                 }
 
                 FormCard.FormDelegateSeparator {}
@@ -435,7 +628,47 @@ KCM.SimpleKCM {
                     label: i18n("Port")
                     text: String(kcm.llmServerPort)
                     inputMethodHints: Qt.ImhDigitsOnly
-                    enabled: !kcm.llmServerOn && !kcm.llmServerBusy && !kcm.npuActionBusy
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormSwitchDelegate {
+                    id: lanSwitch
+                    text: i18n("Allow LAN Access (0.0.0.0)")
+                    description: i18n("Bind server to all interfaces instead of 127.0.0.1 only")
+                    checked: kcm.llmLanAccess
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormSwitchDelegate {
+                    id: webUiSwitch
+                    text: i18n("Web Chat UI")
+                    description: i18n("Serve built-in Llama Chat web interface (--webui / --no-webui)")
+                    checked: kcm.llmWebUi
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormSwitchDelegate {
+                    id: jinjaSwitch
+                    text: i18n("Jinja Chat Templates")
+                    description: i18n("Use Jinja template engine for chat formatting (--jinja / --no-jinja)")
+                    checked: kcm.llmJinja
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormTextFieldDelegate {
+                    id: extraArgsField
+                    label: i18n("Extra CLI Flags")
+                    placeholderText: i18n("e.g. --metrics --temp 0.7 --reasoning-budget 512")
+                    text: kcm.llmExtraArgs
+                    enabled: !kcm.llmServerBusy && !kcm.npuActionBusy
                 }
             }
 
