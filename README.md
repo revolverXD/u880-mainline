@@ -176,7 +176,7 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 | `tablet-rootfs/` | mirror of every file on the tablet's root filesystem that we changed (units, udev rules, configs, scripts, QML quick settings); pushed with `scripts/tablet-config.sh` |
 | `power/`, `usb/`, `sensors/` | extra tablet config and patches grouped by area (incl. `iio-sensor-proxy` startup-race patch), with their own notes |
 | `steam/` | **`INSTALL.md`: install native ARM64 Steam, the desktop and gamescope launchers, extra Proton builds (DroidDeck, GE-Proton ARM64)**; `README-arm64.md` = how it was first assembled |
-| `scripts/` | build, firmware extraction (`extract-firmware.sh`), flash, deploy, NPU/sensor setup (`install-npu-fastrpc.sh`, `install-iio-sensor-proxy-fix.sh`), test and benchmark scripts |
+| `scripts/` | build, firmware extraction (`extract-firmware.sh`), safe flashing (`flash-first-boot.sh`, `flash-boot-b-dd.sh`), deploy, NPU/sensor setup (`install-npu-fastrpc.sh`, `install-iio-sensor-proxy-fix.sh`), test and benchmark scripts |
 | `tools/` | helpers & Plasma components: native Kirigami **U880 Tools** Settings KCM (`u880-tools-kcm/`), KDE System Monitor Adreno GPU plugin (`adreno-stats/`), 6-axis DSU/evdev gyro daemon (`u880-gyro/`), Hall lid switch daemon (`u880-hall-lid/`), BLE/audio/rumble tools |
 | `screenshots/` | desktop, U880 Tools, Hexagon NPU Gemma 4 web chat, Quick Settings, and ARM64 Steam/MangoHud screenshots shown above |
 
@@ -275,16 +275,47 @@ These come from mistakes and a brick on this exact model:
    sudo bash scripts/write-sd-image.sh rootfs.img /dev/sdX   # replace /dev/sdX with your microSD reader
    ```
 
-6. **Flash `boot_b`, boot Linux over USB, and finish Plasma Mobile setup**
-   - Flash `stage1/u880-boot-sd.img` to `boot_b` and activate slot `b` (never touch `abl`/`xbl`/`vendor_boot`/`dtbo`).
-   - Connect the tablet directly to your PC via USB-C (`u880-usb` NAT profile on `172.16.42.1/24`) and SSH in:
+6. **Boot into ABL Fastboot & flash `boot_b` (First Install)**
+   - **Important — enter the right fastboot mode:** You **must** enter **ABL fastboot** from Android via **`adb reboot bootloader`** (with USB debugging enabled and the tablet plugged directly into a PC USB port, no hub).
+     - Do **not** hold `Vol- + Power`: that hardware combo enters **XBL fastboot**, which refuses `fastboot flash` and `oem` commands.
+     - Do **not** run `adb reboot fastboot`: that enters userspace `fastbootd`.
+   - Insert your prepared microSD card into the tablet, then use the safe flashing helper (validates `ANDROID!` header/size, verifies unlocked ABL fastboot, prompts before writing `boot_b`, switches active slot to `b` while leaving Android intact on slot `a`, and reboots):
      ```bash
-     ssh root@172.16.42.2 "date -s @$(date +%s)"   # set RTC before pacman/TLS
-     ssh root@172.16.42.2 "pacman-key --init && pacman-key --populate archlinuxarm && pacman -Syu --noconfirm && reboot"
+     scripts/flash-first-boot.sh stage1/u880-boot-sd.img
      ```
-   - After the upgrade reboot, install Plasma Mobile, Mesa/Turnip, PipeWire, EasyEffects, Bluetooth/NetworkManager, and change default passwords (`alarm`/`root`). Once verified on SD, format `userdata` as `u880root`, copy the rootfs to internal UFS, and switch to `u880-boot-ufs.img`.
+     <details>
+     <summary>Or run the 4 manual fastboot commands instead</summary>
 
-7. **Optional Add-ons (after Plasma Mobile is running)**
+     ```bash
+     adb reboot bootloader                                  # wait until fastboot detects the tablet
+     fastboot oem device-info                               # must print "Device unlocked: true" (confirms ABL fastboot, not XBL)
+     fastboot flash boot_b stage1/u880-boot-sd.img          # writes only slot B; Android stays untouched on slot A
+     fastboot set_active b && fastboot reboot               # ABL tries slot B up to 7 times before falling back to slot A
+     ```
+
+     </details>
+   - **Future kernel/boot updates once Linux is running:** ABL refuses `fastboot flash` when entering bootloader from Linux, so write updated boot images directly from Linux instead (backs up existing `boot_b`, verifies SHA-256, and resets retry count):
+     ```bash
+     U880_HOST=<tablet-ip> scripts/flash-boot-b-dd.sh stage1/u880-boot-ufs.img boot_b-backup
+     ```
+
+7. **First boot over USB Ethernet, upgrade & install Plasma Mobile**
+   - While Linux is running on the microSD card (no Wi-Fi yet), the tablet exposes USB Ethernet `usb0` at **`172.16.42.2`**. Configure the PC side once so the tablet can reach the internet through your PC:
+     ```bash
+     nmcli connection add type ethernet con-name u880-usb ipv4.method shared ipv4.addresses 172.16.42.1/24 ipv6.method ignore
+     nmcli connection modify u880-usb connection.interface-name "" match.interface-name 'enp*u*'
+     ```
+   - SSH in over USB (`root` with your `SSH_PUBKEY`, or `alarm` / `alarm`), sync the clock (no RTC battery), initialize keys, upgrade, and reboot after hooks finish:
+     ```bash
+     ssh root@172.16.42.2 "date -s @$(date +%s)"
+     ssh root@172.16.42.2 "pacman-key --init && pacman-key --populate archlinuxarm && pacman -Syu --noconfirm --disable-download-timeout"
+     # Wait until pacman finishes all post-transaction hooks (`pgrep pacman` empty), then:
+     ssh root@172.16.42.2 reboot
+     ```
+   - After reboot, SSH back in, mask the unused distro mkinitcpio hook (`ln -sf /dev/null /etc/pacman.d/hooks/90-mkinitcpio-install.hook`), install Plasma Mobile + Mesa/Turnip (`vulkan-freedreno`) + PipeWire + NetworkManager + BlueZ + `earlyoom`/`tuned`/`u880-thermal-guard`, enable core services (see Detailed Step 8b/8c below for the full package list), and change default passwords (`alarm` / `root`).
+   - Once verified on SD, format internal `userdata` (`ext4` labelled `u880root`), copy your rootfs to internal UFS, and flash `stage1/u880-boot-ufs.img` with `scripts/flash-boot-b-dd.sh`.
+
+8. **Optional Add-ons (after Plasma Mobile is running)**
    - **Hexagon NPU + Gemma 4 AI:** `DSP_IMG=/path/to/dsp.img QAIRT_ZIP=/path/to/qairt.zip scripts/install-npu-fastrpc.sh`
    - **Auto-rotate startup race fix:** `scripts/install-iio-sensor-proxy-fix.sh`
    - **Native ARM64 Steam, Gamescope & Proton:** follow [steam/INSTALL.md](steam/INSTALL.md)

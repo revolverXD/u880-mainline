@@ -4,7 +4,7 @@
 # After the write the slot is marked NOT successful (retry 7), so a bad image is counted down by ABL and the tablet falls back to the other slot after 7 boots;
 # u880-boot-success.service marks it successful again 90 s after a good boot (FINDINGS F42). Then just reboot.
 set -euo pipefail
-M=/home/USER/External/work/src/mainline
+M="$(cd "$(dirname "$0")/.." && pwd)"
 IMG=${1:?boot image}; BK=${2:?backup name}
 [ -f "$IMG" ] || { echo "no such image: $IMG"; exit 2; }
 SZ=$(stat -c %s "$IMG"); WANT=$(sha256sum "$IMG" | cut -c1-64)
