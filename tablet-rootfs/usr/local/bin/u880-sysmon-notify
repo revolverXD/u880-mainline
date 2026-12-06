@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Persistent silent notification showing live CPU, Adreno GPU, and RAM bars."""
+
+import argparse
+import glob
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("GLib", "2.0")
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+try:
+    gi.require_version("GLibUnix", "2.0")
+    from gi.repository import GLibUnix
+    unix_signal_add = GLibUnix.signal_add
+except (ImportError, ValueError, AttributeError):
+    unix_signal_add = GLib.unix_signal_add
+
+
+NOTIF_BUS = "org.freedesktop.Notifications"
+NOTIF_PATH = "/org/freedesktop/Notifications"
+NOTIF_IFACE = "org.freedesktop.Notifications"
+
+
+def read_text(path: str) -> str | None:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return None
+
+
+def find_adreno_devfreq() -> str | None:
+    for entry in sorted(glob.glob("/sys/class/devfreq/*")):
+        drv = os.path.basename(os.path.realpath(os.path.join(entry, "device", "driver")))
+        if drv == "adreno" and os.path.exists(os.path.join(entry, "gpu_engine_ns")):
+            return entry
+    return None
+
+
+def find_cpu_temp_path() -> str | None:
+    fallback = None
+    for zone in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        ztype = read_text(os.path.join(zone, "type"))
+        temp_file = os.path.join(zone, "temp")
+        if not ztype or not os.path.exists(temp_file):
+            continue
+        if ztype == "cpuss-0":
+            return temp_file
+        if fallback is None and ztype.startswith("cpu"):
+            fallback = temp_file
+    return fallback
+
+
+def is_display_on() -> bool:
+    for dpms in glob.glob("/sys/class/drm/card*-DSI-1/dpms"):
+        val = read_text(dpms)
+        if val is not None:
+            return val.lower() == "on"
+    for bri in glob.glob("/sys/class/backlight/*/brightness"):
+        val = read_text(bri)
+        if val is not None:
+            try:
+                return int(val) > 0
+            except ValueError:
+                pass
+    return True
+
+
+def read_cpu_ticks() -> tuple[int, int] | None:
+    try:
+        with open("/proc/stat", "r", encoding="utf-8") as fh:
+            first = fh.readline()
+    except OSError:
+        return None
+    parts = first.split()
+    if len(parts) < 5 or parts[0] != "cpu":
+        return None
+    vals = [int(x) for x in parts[1:]]
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    total = sum(vals[:8])
+    return total, idle
+
+
+def read_mem_stats() -> tuple[float, float, float]:
+    mem_total_kb = 0
+    mem_avail_kb = 0
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("MemTotal:"):
+                    mem_total_kb = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    mem_avail_kb = int(line.split()[1])
+                if mem_total_kb and mem_avail_kb:
+                    break
+    except OSError:
+        return 0.0, 0.0, 0.0
+    if mem_total_kb <= 0:
+        return 0.0, 0.0, 0.0
+    used_kb = max(0, mem_total_kb - mem_avail_kb)
+    pct = 100.0 * used_kb / mem_total_kb
+    gib = 1024.0 * 1024.0
+    return pct, used_kb / gib, mem_total_kb / gib
+
+
+def make_bar(pct: float, width: int = 10) -> str:
+    clamped = max(0.0, min(100.0, pct))
+    filled = round(clamped / 100.0 * width)
+    return ("█" * filled) + ("░" * (width - filled))
+
+
+class SysmonSampler:
+    def __init__(self) -> None:
+        self.gpu_dir = find_adreno_devfreq()
+        self.temp_path = find_cpu_temp_path()
+        self.prev_cpu: tuple[int, int] | None = None
+        self.prev_gpu_ns: int | None = None
+        self.prev_mono_ns: int = 0
+
+    def reset(self) -> None:
+        self.prev_cpu = None
+        self.prev_gpu_ns = None
+        self.prev_mono_ns = 0
+
+    def sample(self) -> tuple[str, str]:
+        cpu_now = read_cpu_ticks()
+        cpu_pct = 0.0
+        if cpu_now and self.prev_cpu:
+            dt = cpu_now[0] - self.prev_cpu[0]
+            di = cpu_now[1] - self.prev_cpu[1]
+            if dt > 0:
+                cpu_pct = max(0.0, min(100.0, 100.0 * (dt - di) / dt))
+        self.prev_cpu = cpu_now
+
+        gpu_pct = 0.0
+        gpu_mhz: float | None = None
+        if self.gpu_dir:
+            raw_eng = read_text(os.path.join(self.gpu_dir, "gpu_engine_ns"))
+            now_ns = time.monotonic_ns()
+            if raw_eng is not None:
+                try:
+                    eng_ns = int(raw_eng)
+                    if self.prev_gpu_ns is not None and eng_ns >= self.prev_gpu_ns and now_ns > self.prev_mono_ns:
+                        gpu_pct = max(0.0, min(100.0, 100.0 * (eng_ns - self.prev_gpu_ns) / (now_ns - self.prev_mono_ns)))
+                    self.prev_gpu_ns = eng_ns
+                    self.prev_mono_ns = now_ns
+                except ValueError:
+                    self.prev_gpu_ns = None
+            raw_freq = read_text(os.path.join(self.gpu_dir, "cur_freq"))
+            if raw_freq is not None:
+                try:
+                    gpu_mhz = int(raw_freq) / 1e6
+                except ValueError:
+                    pass
+
+        temp_str = ""
+        if self.temp_path:
+            raw_temp = read_text(self.temp_path)
+            if raw_temp is not None:
+                try:
+                    temp_c = int(raw_temp) / 1000.0
+                    temp_str = f" · {temp_c:.0f}°C"
+                except ValueError:
+                    pass
+
+        mem_pct, used_gib, total_gib = read_mem_stats()
+        freq_str = f" · {gpu_mhz:.0f} MHz" if gpu_mhz is not None else ""
+
+        summary = f"CPU {cpu_pct:.0f}% · GPU {gpu_pct:.0f}% · MEM {mem_pct:.0f}%"
+        body = (
+            f"CPU  {make_bar(cpu_pct)} {cpu_pct:3.0f}%{temp_str}\n"
+            f"GPU  {make_bar(gpu_pct)} {gpu_pct:3.0f}%{freq_str}\n"
+            f"MEM  {make_bar(mem_pct)} {mem_pct:3.0f}% · {used_gib:.1f}/{total_gib:.1f} GiB"
+        )
+        return summary, body
+
+
+class SysmonNotifier:
+    def __init__(self, interval_sec: float) -> None:
+        self.interval_ms = int(max(1.0, min(30.0, interval_sec)) * 1000)
+        self.sampler = SysmonSampler()
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.notif_id = 0
+        self.loop = GLib.MainLoop()
+
+        self.bus.signal_subscribe(
+            NOTIF_BUS,
+            NOTIF_IFACE,
+            "ActionInvoked",
+            NOTIF_PATH,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_action_invoked,
+        )
+        self.bus.signal_subscribe(
+            NOTIF_BUS,
+            NOTIF_IFACE,
+            "NotificationClosed",
+            NOTIF_PATH,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_notification_closed,
+        )
+
+    def _on_action_invoked(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        nid, action_key = params.unpack()
+        if nid == self.notif_id and action_key == "open":
+            subprocess.Popen(
+                ["plasma-systemmonitor"],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+    def _on_notification_closed(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        nid, _reason = params.unpack()
+        if nid == self.notif_id:
+            self.notif_id = 0
+
+    def close_notification(self) -> None:
+        if self.notif_id <= 0:
+            return
+        try:
+            self.bus.call_sync(
+                NOTIF_BUS,
+                NOTIF_PATH,
+                NOTIF_IFACE,
+                "CloseNotification",
+                GLib.Variant("(u)", (self.notif_id,)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+        except GLib.Error:
+            pass
+        self.notif_id = 0
+
+    def tick(self) -> bool:
+        if not is_display_on():
+            self.sampler.reset()
+            return True
+
+        summary, body = self.sampler.sample()
+        hints = {
+            "urgency": GLib.Variant("y", 0),
+            "resident": GLib.Variant("b", True),
+            "transient": GLib.Variant("b", False),
+            "suppress-sound": GLib.Variant("b", True),
+            "category": GLib.Variant("s", "device"),
+            "desktop-entry": GLib.Variant("s", "org.kde.plasma-systemmonitor"),
+        }
+        try:
+            res = self.bus.call_sync(
+                NOTIF_BUS,
+                NOTIF_PATH,
+                NOTIF_IFACE,
+                "Notify",
+                GLib.Variant(
+                    "(susssasa{sv}i)",
+                    (
+                        "System Monitor",
+                        self.notif_id,
+                        "utilities-system-monitor",
+                        summary,
+                        body,
+                        ["open", "System Monitor"],
+                        hints,
+                        0,
+                    ),
+                ),
+                GLib.VariantType.new("(u)"),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                None,
+            )
+            self.notif_id = res.unpack()[0]
+        except GLib.Error:
+            self.notif_id = 0
+        return True
+
+    def stop(self) -> bool:
+        self.close_notification()
+        self.loop.quit()
+        return False
+
+    def run(self) -> None:
+        # Warm baseline counters so first visible notification already has real CPU/GPU deltas.
+        self.sampler.sample()
+        time.sleep(0.2)
+        self.tick()
+        GLib.timeout_add(self.interval_ms, self.tick)
+        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.stop)
+        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self.stop)
+        self.loop.run()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="Sample once and print notification text to stdout")
+    args = parser.parse_args()
+
+    if args.once:
+        sampler = SysmonSampler()
+        sampler.sample()
+        time.sleep(0.25)
+        summary, body = sampler.sample()
+        print(summary)
+        print(body)
+        return 0
+
+    try:
+        interval = float(os.environ.get("U880_SYSMON_INTERVAL", "2"))
+    except ValueError:
+        interval = 2.0
+
+    notifier = SysmonNotifier(interval)
+    notifier.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

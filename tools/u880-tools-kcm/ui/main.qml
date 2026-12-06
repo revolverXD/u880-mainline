@@ -40,6 +40,7 @@ KCM.SimpleKCM {
         onCurrentIndexChanged: {
             if (currentIndex === 0) {
                 kcm.refreshBattery()
+                kcm.refreshSysmon()
             } else if (currentIndex === 1 || currentIndex === 2) {
                 kcm.refreshAudio()
             } else {
@@ -130,6 +131,64 @@ KCM.SimpleKCM {
                     onActivated: index => {
                         kcm.setChargeLimit(model[index].val)
                     }
+                }
+            }
+
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                type: Kirigami.MessageType.Error
+                text: kcm.sysmonError
+                visible: kcm.sysmonError.length > 0
+            }
+
+            FormCard.FormHeader {
+                title: i18n("Live System Monitor")
+            }
+
+            FormCard.FormCard {
+                FormCard.FormSwitchDelegate {
+                    text: i18n("Persistent Usage Notification")
+                    description: kcm.sysmonNotifyBusy
+                        ? i18n("Updating u880-sysmon-notify.service…")
+                        : i18n("Show live CPU, GPU, and RAM bars in the notification drawer (pauses when screen is off)")
+                    checked: kcm.sysmonNotifyOn
+                    enabled: !kcm.sysmonNotifyBusy
+                    onToggled: {
+                        const intervalVal = sysmonIntervalCombo.currentValue !== undefined ? sysmonIntervalCombo.currentValue : kcm.sysmonInterval
+                        kcm.setSysmonNotify(checked, intervalVal)
+                    }
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormComboBoxDelegate {
+                    id: sysmonIntervalCombo
+                    text: i18n("Update Interval")
+                    textRole: "label"
+                    valueRole: "val"
+                    model: [
+                        { val: 1, label: i18n("1 second") },
+                        { val: 2, label: i18n("2 seconds (default)") },
+                        { val: 5, label: i18n("5 seconds") },
+                        { val: 10, label: i18n("10 seconds") }
+                    ]
+                    currentIndex: {
+                        const idx = model.findIndex(item => item.val === kcm.sysmonInterval)
+                        return idx >= 0 ? idx : 1
+                    }
+                    enabled: !kcm.sysmonNotifyBusy
+                    onActivated: index => {
+                        kcm.setSysmonInterval(model[index].val)
+                    }
+                }
+
+                FormCard.FormDelegateSeparator {}
+
+                FormCard.FormButtonDelegate {
+                    text: i18n("Open System Monitor")
+                    icon.name: "utilities-system-monitor"
+                    onClicked: kcm.openSystemMonitor()
                 }
             }
         }

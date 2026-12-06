@@ -111,6 +111,7 @@ KcmU880Tools::KcmU880Tools(QObject *parent, const KPluginMetaData &metaData)
 {
     setButtons(KQuickConfigModule::NoAdditionalButton);
     refreshBattery();
+    refreshSysmon();
     refreshAudio();
     refreshNpu();
 }
@@ -153,6 +154,14 @@ QString KcmU880Tools::llmEnvFilePath()
         "XDG_CONFIG_HOME",
         QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
     return cfgHome + QStringLiteral("/u880/llm-server.env");
+}
+
+QString KcmU880Tools::sysmonEnvFilePath()
+{
+    const QString cfgHome = qEnvironmentVariable(
+        "XDG_CONFIG_HOME",
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+    return cfgHome + QStringLiteral("/u880/sysmon-notify.env");
 }
 
 void KcmU880Tools::refreshBattery()
@@ -223,6 +232,150 @@ void KcmU880Tools::setChargeLimit(int pct)
     }
     Q_EMIT bypassErrorChanged();
     refreshBattery();
+}
+
+void KcmU880Tools::refreshSysmon()
+{
+    int interval = 2;
+    QFile envFile(sysmonEnvFilePath());
+    if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QString content = QString::fromUtf8(envFile.readAll());
+        for (const QString &rawLine : content.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QString line = rawLine.trimmed();
+            if (line.startsWith(QLatin1Char('#'))) {
+                continue;
+            }
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0) {
+                continue;
+            }
+            if (line.left(eq).trimmed() == QLatin1String("U880_SYSMON_INTERVAL")) {
+                bool ok = false;
+                const int parsed = line.mid(eq + 1).trimmed().toInt(&ok);
+                if (ok && parsed >= 1 && parsed <= 30) {
+                    interval = parsed;
+                }
+            }
+        }
+    }
+    m_sysmonInterval = interval;
+    Q_EMIT sysmonChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString state = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_sysmonNotifyOn = (exitCode == 0 && state == QLatin1String("active"));
+        Q_EMIT sysmonChanged();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"), QStringLiteral("is-active"), QStringLiteral("u880-sysmon-notify.service")});
+}
+
+bool KcmU880Tools::writeSysmonEnv(int intervalSec, int *outInterval, QString *errOut)
+{
+    const int cleanInterval = (intervalSec >= 1 && intervalSec <= 30) ? intervalSec : 2;
+    const QString envPath = sysmonEnvFilePath();
+    QDir().mkpath(QFileInfo(envPath).absolutePath());
+    QFile envFile(envPath);
+    if (!envFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (errOut) {
+            *errOut = QStringLiteral("Failed to write %1").arg(envPath);
+        }
+        return false;
+    }
+    envFile.write(QStringLiteral("U880_SYSMON_INTERVAL=%1\n").arg(cleanInterval).toUtf8());
+    envFile.close();
+    m_sysmonInterval = cleanInterval;
+    if (outInterval) {
+        *outInterval = cleanInterval;
+    }
+    return true;
+}
+
+void KcmU880Tools::setSysmonNotify(bool enable, int intervalSec)
+{
+    if (m_sysmonNotifyBusy) {
+        return;
+    }
+    if (enable) {
+        QString err;
+        if (!writeSysmonEnv(intervalSec, nullptr, &err)) {
+            m_sysmonError = err;
+            Q_EMIT sysmonErrorChanged();
+            return;
+        }
+    }
+
+    m_sysmonNotifyBusy = true;
+    m_sysmonError.clear();
+    Q_EMIT sysmonBusyChanged();
+    Q_EMIT sysmonErrorChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, enable](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardError() + proc->readAllStandardOutput()).trimmed();
+        m_sysmonNotifyBusy = false;
+        if (exitCode != 0) {
+            m_sysmonError = out.isEmpty()
+                ? QStringLiteral("Failed to %1 u880-sysmon-notify.service.").arg(enable ? QStringLiteral("enable") : QStringLiteral("disable"))
+                : out;
+        } else {
+            m_sysmonError.clear();
+        }
+        Q_EMIT sysmonBusyChanged();
+        Q_EMIT sysmonErrorChanged();
+        refreshSysmon();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"), enable ? QStringLiteral("enable") : QStringLiteral("disable"),
+                 QStringLiteral("--now"), QStringLiteral("u880-sysmon-notify.service")});
+}
+
+void KcmU880Tools::setSysmonInterval(int intervalSec)
+{
+    if (m_sysmonNotifyBusy) {
+        return;
+    }
+    QString err;
+    if (!writeSysmonEnv(intervalSec, nullptr, &err)) {
+        m_sysmonError = err;
+        Q_EMIT sysmonErrorChanged();
+        return;
+    }
+    m_sysmonError.clear();
+    Q_EMIT sysmonErrorChanged();
+    Q_EMIT sysmonChanged();
+
+    if (!m_sysmonNotifyOn) {
+        return;
+    }
+
+    m_sysmonNotifyBusy = true;
+    Q_EMIT sysmonBusyChanged();
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardError() + proc->readAllStandardOutput()).trimmed();
+        m_sysmonNotifyBusy = false;
+        if (exitCode != 0) {
+            m_sysmonError = out.isEmpty() ? QStringLiteral("Failed to restart u880-sysmon-notify.service.") : out;
+        } else {
+            m_sysmonError.clear();
+        }
+        Q_EMIT sysmonBusyChanged();
+        Q_EMIT sysmonErrorChanged();
+        refreshSysmon();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"), QStringLiteral("restart"), QStringLiteral("u880-sysmon-notify.service")});
+}
+
+void KcmU880Tools::openSystemMonitor()
+{
+    QProcess::startDetached(QStringLiteral("plasma-systemmonitor"), {});
 }
 
 void KcmU880Tools::refreshAudio()
