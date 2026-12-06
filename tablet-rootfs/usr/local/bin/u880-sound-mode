@@ -8,6 +8,7 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}"
 PRESET_DIR="$DATA_DIR/easyeffects/output"
 STATE_FILE="$STATE_DIR/u880-sound-mode"
+SEED_STAMP="$STATE_DIR/u880-sound-mode.seeded"
 SERVICE_UNIT="u880-easyeffects.service"
 
 ensure_session_env() {
@@ -32,16 +33,18 @@ ensure_session_env() {
 
 seed_presets() {
     mkdir -p "$PRESET_DIR" "$STATE_DIR"
-    if [ -d "$PRESET_SRC_DIR" ]; then
-        local f base
+    [ -e "$SEED_STAMP" ] && return 0
+
+    local existing=""
+    existing=$(find "$PRESET_DIR" -maxdepth 1 -type f -name '*.json' -print -quit 2>/dev/null || true)
+    if [ -z "$existing" ] && [ -d "$PRESET_SRC_DIR" ]; then
+        local f
         for f in "$PRESET_SRC_DIR"/*.json; do
             [ -f "$f" ] || continue
-            base=$(basename "$f")
-            if [ ! -e "$PRESET_DIR/$base" ]; then
-                cp "$f" "$PRESET_DIR/$base"
-            fi
+            cp -n "$f" "$PRESET_DIR/"
         done
     fi
+    : > "$SEED_STAMP"
 }
 
 wait_for_easyeffects() {
