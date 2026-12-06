@@ -17,11 +17,6 @@ class KcmU880Tools : public KQuickConfigModule
     Q_PROPERTY(QString usbText READ usbText NOTIFY batteryChanged)
     Q_PROPERTY(QString bypassError READ bypassError NOTIFY bypassErrorChanged)
 
-    Q_PROPERTY(bool sysmonNotifyOn READ sysmonNotifyOn NOTIFY sysmonChanged)
-    Q_PROPERTY(bool sysmonNotifyBusy READ sysmonNotifyBusy NOTIFY sysmonBusyChanged)
-    Q_PROPERTY(int sysmonInterval READ sysmonInterval NOTIFY sysmonChanged)
-    Q_PROPERTY(QString sysmonError READ sysmonError NOTIFY sysmonErrorChanged)
-
     Q_PROPERTY(bool a2dpOn READ a2dpOn NOTIFY audioChanged)
     Q_PROPERTY(bool a2dpBusy READ a2dpBusy NOTIFY a2dpBusyChanged)
     Q_PROPERTY(QVariantList a2dpTargets READ a2dpTargets NOTIFY audioChanged)
@@ -70,11 +65,6 @@ public:
     QString usbText() const { return m_usbText; }
     QString bypassError() const { return m_bypassError; }
 
-    bool sysmonNotifyOn() const { return m_sysmonNotifyOn; }
-    bool sysmonNotifyBusy() const { return m_sysmonNotifyBusy; }
-    int sysmonInterval() const { return m_sysmonInterval; }
-    QString sysmonError() const { return m_sysmonError; }
-
     bool a2dpOn() const { return m_a2dpOn; }
     bool a2dpBusy() const { return m_a2dpBusy; }
     QVariantList a2dpTargets() const { return m_a2dpTargets; }
@@ -115,11 +105,6 @@ public:
     Q_INVOKABLE void setBypass(bool enable);
     Q_INVOKABLE void setChargeLimit(int pct);
 
-    Q_INVOKABLE void refreshSysmon();
-    Q_INVOKABLE void setSysmonNotify(bool enable, int intervalSec);
-    Q_INVOKABLE void setSysmonInterval(int intervalSec);
-    Q_INVOKABLE void openSystemMonitor();
-
     Q_INVOKABLE void refreshAudio();
     Q_INVOKABLE void setA2dp(bool enable, const QString &mac, bool autoConnect);
     Q_INVOKABLE void reconnectA2dp(const QString &mac);
@@ -138,9 +123,6 @@ Q_SIGNALS:
     void initialTabChanged();
     void batteryChanged();
     void bypassErrorChanged();
-    void sysmonChanged();
-    void sysmonBusyChanged();
-    void sysmonErrorChanged();
     void audioChanged();
     void a2dpBusyChanged();
     void a2dpErrorChanged();
@@ -160,8 +142,6 @@ private:
     static int consumeInitialTab();
     static QString wireplumberConfDir();
     static QString llmEnvFilePath();
-    static QString sysmonEnvFilePath();
-    bool writeSysmonEnv(int intervalSec, int *outInterval, QString *errOut);
 
     int m_initialTab = 0;
 
@@ -170,11 +150,6 @@ private:
     QString m_batteryText;
     QString m_usbText;
     QString m_bypassError;
-
-    bool m_sysmonNotifyOn = false;
-    bool m_sysmonNotifyBusy = false;
-    int m_sysmonInterval = 2;
-    QString m_sysmonError;
 
     bool m_a2dpOn = false;
     bool m_a2dpBusy = false;

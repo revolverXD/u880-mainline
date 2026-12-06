@@ -1,30 +1,115 @@
 #!/usr/bin/python3
-# Root service: every 2 s write "<MHz> MHz  <busy>%  <temp>C" to /run/u880-gpu.txt for the KDE widget org.u880.gpumon (issue #9).
-# Busy % = growth of the DRM fdinfo counter drm-engine-gpu (ns) of every client that has /dev/dri/render* open, per second.
-# Cost control: the full /proc walk for GPU clients happens every 15 s, the 2 s ticks only read the known clients' fdinfo.
-import os, time
+# Root service: every 2 s write /run/u880-gpu.txt and /run/u880-sysmon.json for org.u880.gpumon.
+# GPU % uses /sys/class/devfreq/3d00000.qcom,kgsl-3d0/gpu_engine_ns when present (zero /proc walk),
+# falling back to DRM fdinfo counters if unavailable. Pauses sampling while the panel DPMS is Off.
+import glob
+import json
+import os
+import time
 
 DEV = "/sys/class/devfreq/3d00000.qcom,kgsl-3d0"
-OUT = "/run/u880-gpu.txt"
+ENGINE_PATH = f"{DEV}/gpu_engine_ns"
+OUT_TXT = "/run/u880-gpu.txt"
+OUT_JSON = "/run/u880-sysmon.json"
 HOT = 90.0   # the GPU cooling device is bound at 95 C (issue #9)
 
 
-def rd(p):
+def rd(path):
     try:
-        with open(p) as f:
+        with open(path, "r", encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
         return ""
 
 
+def write_atomic(path, text):
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def find_cpu_temp_path():
+    fallback = None
+    try:
+        zones = sorted(os.listdir("/sys/class/thermal"))
+    except OSError:
+        return None
+    for z in zones:
+        if not z.startswith("thermal_zone"):
+            continue
+        ztype = rd(f"/sys/class/thermal/{z}/type")
+        tpath = f"/sys/class/thermal/{z}/temp"
+        if ztype == "cpuss-0":
+            return tpath
+        if fallback is None and ztype.startswith("cpu"):
+            fallback = tpath
+    return fallback
+
+
 def gpu_temp():
-    t = []
-    for z in os.listdir("/sys/class/thermal"):
+    temps = []
+    try:
+        zones = os.listdir("/sys/class/thermal")
+    except OSError:
+        return 0.0
+    for z in zones:
         if z.startswith("thermal_zone") and rd(f"/sys/class/thermal/{z}/type").startswith("gpuss"):
             v = rd(f"/sys/class/thermal/{z}/temp")
             if v.lstrip("-").isdigit():
-                t.append(int(v) / 1000)
-    return max(t) if t else 0.0
+                temps.append(int(v) / 1000.0)
+    return max(temps) if temps else 0.0
+
+
+def cpu_temp(cpu_temp_path):
+    if not cpu_temp_path:
+        return 0.0
+    v = rd(cpu_temp_path)
+    if v.lstrip("-").isdigit():
+        return int(v) / 1000.0
+    return 0.0
+
+
+def is_display_on():
+    for dpms in glob.glob("/sys/class/drm/card*-DSI-1/dpms"):
+        val = rd(dpms)
+        if val:
+            return val.lower() == "on"
+    return True
+
+
+def read_cpu_ticks():
+    line = rd("/proc/stat").splitlines()
+    if not line:
+        return None
+    parts = line[0].split()
+    if len(parts) < 5 or parts[0] != "cpu":
+        return None
+    vals = [int(x) for x in parts[1:]]
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    total = sum(vals[:8])
+    return total, idle
+
+
+def read_mem_stats():
+    total_kb = avail_kb = 0
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    total_kb = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    avail_kb = int(line.split()[1])
+                if total_kb and avail_kb:
+                    break
+    except OSError:
+        return 0, 0.0, 0.0
+    if total_kb <= 0:
+        return 0, 0.0, 0.0
+    used_kb = max(0, total_kb - avail_kb)
+    gib = 1024.0 * 1024.0
+    return round(100.0 * used_kb / total_kb), round(used_kb / gib, 1), round(total_kb / gib, 1)
 
 
 def scan_pids():
@@ -48,35 +133,101 @@ def client_ns(pids):
     for p in pids:
         try:
             for fd in os.listdir(f"/proc/{p}/fd"):
-                if not os.readlink(f"/proc/{p}/fd/{fd}").startswith("/dev/dri/render"):
-                    continue
-                cid = ns = None
-                for line in open(f"/proc/{p}/fdinfo/{fd}"):
-                    if line.startswith("drm-client-id:"):
-                        cid = line.split()[1]
-                    elif line.startswith("drm-engine-gpu:"):
-                        ns = int(line.split()[1])
-                if cid is not None and ns is not None:
-                    out[(p, cid)] = ns
+                if os.readlink(f"/proc/{p}/fd/{fd}").startswith("/dev/dri/render"):
+                    cid = ns = None
+                    with open(f"/proc/{p}/fdinfo/{fd}", "r", encoding="utf-8") as fh:
+                        for line in fh:
+                            if line.startswith("drm-client-id:"):
+                                cid = line.split()[1]
+                            elif line.startswith("drm-engine-gpu:"):
+                                ns = int(line.split()[1])
+                    if cid is not None and ns is not None:
+                        out[(p, cid)] = ns
         except OSError:
             pass
     return out
 
 
-pids, last_scan, prev, t_prev = [], 0.0, {}, time.monotonic()
+class SamplerState:
+    def __init__(self):
+        self.cpu_temp_path = find_cpu_temp_path()
+        self.prev_cpu = None
+        self.prev_eng = None
+        self.prev_ns = 0
+        self.pids = []
+        self.last_scan = 0.0
+        self.prev_fd = {}
+        self.t_prev = time.monotonic()
+
+    def reset(self):
+        self.prev_cpu = None
+        self.prev_eng = None
+        self.prev_ns = 0
+        self.prev_fd = {}
+        self.t_prev = time.monotonic()
+
+    def sample_and_write(self):
+        now_ns = time.monotonic_ns()
+        now = now_ns / 1e9
+
+        cpu_now = read_cpu_ticks()
+        cpu_pct = 0
+        if cpu_now and self.prev_cpu:
+            dt = cpu_now[0] - self.prev_cpu[0]
+            di = cpu_now[1] - self.prev_cpu[1]
+            if dt > 0:
+                cpu_pct = min(100, max(0, round(100.0 * (dt - di) / dt)))
+        self.prev_cpu = cpu_now
+
+        gpu_pct = 0
+        raw_eng = rd(ENGINE_PATH)
+        if raw_eng.isdigit():
+            eng = int(raw_eng)
+            if self.prev_eng is not None and eng >= self.prev_eng and now_ns > self.prev_ns:
+                gpu_pct = min(100, max(0, round(100.0 * (eng - self.prev_eng) / (now_ns - self.prev_ns))))
+            self.prev_eng = eng
+            self.prev_ns = now_ns
+        else:
+            if now - self.last_scan > 15:
+                self.pids, self.last_scan = scan_pids(), now
+            cur_fd = client_ns(self.pids)
+            if self.prev_fd and now > self.t_prev:
+                used = sum(max(0, v - self.prev_fd.get(k, v)) for k, v in cur_fd.items())
+                gpu_pct = min(100, max(0, round(100.0 * used / ((now - self.t_prev) * 1e9))))
+            self.prev_fd = cur_fd
+            self.t_prev = now
+
+        mhz = int(rd(f"{DEV}/cur_freq") or 0) // 1000000
+        g_temp = gpu_temp()
+        c_temp = cpu_temp(self.cpu_temp_path)
+        gpu_hot = g_temp >= HOT
+        mem_pct, mem_used, mem_total = read_mem_stats()
+
+        txt_line = f"{mhz} MHz  {gpu_pct}%  {g_temp:.0f}°C" + ("  HOT" if gpu_hot else "")
+        write_atomic(OUT_TXT, txt_line + "\n")
+
+        payload = {
+            "cpu_pct": cpu_pct,
+            "cpu_temp": round(c_temp),
+            "gpu_pct": gpu_pct,
+            "gpu_mhz": mhz,
+            "gpu_temp": round(g_temp),
+            "gpu_hot": gpu_hot,
+            "mem_pct": mem_pct,
+            "mem_used_gib": mem_used,
+            "mem_total_gib": mem_total,
+        }
+        write_atomic(OUT_JSON, json.dumps(payload, separators=(",", ":")) + "\n")
+
+
+state = SamplerState()
+state.sample_and_write()
+time.sleep(0.25)
+state.sample_and_write()
+
 while True:
     time.sleep(2)
-    now = time.monotonic()
-    if now - last_scan > 15:
-        pids, last_scan = scan_pids(), now
-    cur = client_ns(pids)
-    used = sum(max(0, v - prev.get(k, v)) for k, v in cur.items())   # a new client counts from its second sample
-    pct = min(100, round(100 * used / ((now - t_prev) * 1e9)))
-    prev, t_prev = cur, now
-    mhz = int(rd(f"{DEV}/cur_freq") or 0) // 1000000
-    temp = gpu_temp()
-    line = f"{mhz} MHz  {pct}%  {temp:.0f}°C" + ("  HOT" if temp >= HOT else "")
-    with open(OUT + ".tmp", "w") as f:
-        f.write(line + "\n")
-    os.chmod(OUT + ".tmp", 0o644)
-    os.replace(OUT + ".tmp", OUT)
+    if not is_display_on():
+        state.reset()
+        continue
+    state.sample_and_write()
