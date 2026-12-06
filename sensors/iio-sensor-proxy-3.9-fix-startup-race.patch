@@ -1,0 +1,205 @@
+diff --git a/src/drv-ssc-accel.c b/src/drv-ssc-accel.c
+index 4130657..b78a2c7 100644
+--- a/src/drv-ssc-accel.c
++++ b/src/drv-ssc-accel.c
+@@ -83,12 +83,15 @@ ssc_accelerometer_open (GUdevDevice *device)
+ 
+ 	drv_data = (DrvData *) sensor_device->priv;
+ 	drv_data->sensor = ssc_sensor_accelerometer_new_sync (NULL, &error);
+-	if (!drv_data->sensor)
+-		g_warning ("Creating SSC accelerometer sensor failed: %s", error->message);
+-	else
+-		g_object_get (drv_data->sensor,
+-		              SSC_SENSOR_NAME, &sensor_device->name,
+-		              NULL);
++	if (!drv_data->sensor) {
++		g_warning ("Creating SSC accelerometer sensor failed: %s", error ? error->message : "unknown error");
++		g_free (drv_data);
++		g_free (sensor_device);
++		return NULL;
++	}
++	g_object_get (drv_data->sensor,
++	              SSC_SENSOR_NAME, &sensor_device->name,
++	              NULL);
+ 
+ 	/* Setup accel attributes */
+ 	drv_data->mount_matrix = setup_mount_matrix (device);
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 9c7e8cd..70495c4 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -119,7 +119,8 @@ static gboolean
+ driver_type_exists (SensorData *data,
+ 		    DriverType  driver_type)
+ {
+-	return (DRIVER_FOR_TYPE(driver_type) != NULL);
++	return (DRIVER_FOR_TYPE(driver_type) != NULL &&
++		DEVICE_FOR_TYPE(driver_type) != NULL);
+ }
+ 
+ static gboolean
+@@ -147,7 +148,7 @@ find_sensors (GUdevClient *client,
+ 
+ 		for (i = 0; i < G_N_ELEMENTS(drivers); i++) {
+ 			SensorDriver *driver = (SensorDriver *) drivers[i];
+-			if (!driver_type_exists (data, driver->type) &&
++			if (DRIVER_FOR_TYPE(driver->type) == NULL &&
+ 			    driver_discover (driver, dev)) {
+ 				g_debug ("Found device %s of type %s at %s",
+ 					 g_udev_device_get_sysfs_path (dev),
+@@ -160,10 +161,10 @@ find_sensors (GUdevClient *client,
+ 			}
+ 		}
+ 
+-		if (driver_type_exists (data, DRIVER_TYPE_ACCEL) &&
+-		    driver_type_exists (data, DRIVER_TYPE_LIGHT) &&
+-		    driver_type_exists (data, DRIVER_TYPE_PROXIMITY) &&
+-		    driver_type_exists (data, DRIVER_TYPE_COMPASS))
++		if (DRIVER_FOR_TYPE(DRIVER_TYPE_ACCEL) != NULL &&
++		    DRIVER_FOR_TYPE(DRIVER_TYPE_LIGHT) != NULL &&
++		    DRIVER_FOR_TYPE(DRIVER_TYPE_PROXIMITY) != NULL &&
++		    DRIVER_FOR_TYPE(DRIVER_TYPE_COMPASS) != NULL)
+ 			break;
+ 	}
+ 
+@@ -706,12 +707,9 @@ name_lost_handler (GDBusConnection *connection,
+ 	exit (0);
+ }
+ 
+-static void
+-bus_acquired_handler (GDBusConnection *connection,
+-		      const gchar     *name,
+-		      gpointer         user_data)
++static gboolean
++init_sensors (SensorData *data)
+ {
+-	SensorData *data = user_data;
+ 	const gchar * const subsystems[] = {
+ 		"iio",
+ 		"input",
+@@ -720,9 +718,46 @@ bus_acquired_handler (GDBusConnection *connection,
+ 		"misc",
+ #endif
+ 		NULL
+-    };
++	};
+ 	guint i;
+ 
++	data->client = g_udev_client_new (subsystems);
++
++	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
++		data->clients[i] = create_clients_hash_table ();
++		data->sensor_startup_dbus_invocations_delayed[i] = g_ptr_array_new ();
++	}
++
++	if (!find_sensors (data->client, data))
++		return FALSE;
++
++	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
++		SensorDevice *sensor_device;
++
++		if (DRIVER_FOR_TYPE(i) == NULL)
++			continue;
++
++		sensor_device = driver_open (DRIVER_FOR_TYPE(i), UDEV_DEVICE_FOR_TYPE(i),
++					     driver_type_to_callback_func (data->drivers[i]->type), data);
++		if (!sensor_device) {
++			DRIVER_FOR_TYPE(i) = NULL;
++			g_clear_object (&UDEV_DEVICE_FOR_TYPE(i));
++			continue;
++		}
++
++		DEVICE_FOR_TYPE(i) = sensor_device;
++	}
++
++	return any_sensors_left (data);
++}
++
++static void
++bus_acquired_handler (GDBusConnection *connection,
++		      const gchar     *name,
++		      gpointer         user_data)
++{
++	SensorData *data = user_data;
++
+ 	g_dbus_connection_register_object (connection,
+ 					   SENSOR_PROXY_DBUS_PATH,
+ 					   data->introspection_data->interfaces[0],
+@@ -739,12 +774,6 @@ bus_acquired_handler (GDBusConnection *connection,
+ 					   NULL,
+ 					   NULL);
+ 
+-	/* Initialize DBus clients hash table before DBus is fully exposed */
+-	data->client = g_udev_client_new (subsystems);
+-
+-	for (guint i = 0; i < NUM_SENSOR_TYPES; i++)
+-		data->clients[i] = create_clients_hash_table ();
+-
+ 	data->connection = g_object_ref (connection);
+ }
+ 
+@@ -754,44 +783,12 @@ name_acquired_handler (GDBusConnection *connection,
+ 		       gpointer         user_data)
+ {
+ 	SensorData *data = user_data;
+-	guint i;
+-
+-	if (!find_sensors (data->client, data))
+-		goto bail;
+ 
+ 	g_signal_connect (G_OBJECT (data->client), "uevent",
+ 			  G_CALLBACK (sensor_changes), data);
+ 
+-	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
+-		SensorDevice *sensor_device;
+-
+-		data->sensor_startup_dbus_invocations_delayed[i] = g_ptr_array_new ();
+-
+-		if (!driver_type_exists (data, i))
+-			continue;
+-
+-		sensor_device = driver_open (DRIVER_FOR_TYPE(i), UDEV_DEVICE_FOR_TYPE(i),
+-					     driver_type_to_callback_func (data->drivers[i]->type), data);
+-		if (!sensor_device) {
+-			DRIVER_FOR_TYPE(i) = NULL;
+-			g_clear_object (&UDEV_DEVICE_FOR_TYPE(i));
+-			continue;
+-		}
+-
+-		DEVICE_FOR_TYPE(i) = sensor_device;
+-	}
+-
+-	if (!any_sensors_left (data))
+-		goto bail;
+-
+ 	send_dbus_event (data, PROP_ALL);
+ 	send_dbus_event (data, PROP_ALL_COMPASS);
+-	return;
+-
+-bail:
+-	data->ret = 0;
+-	g_message ("No sensors or missing kernel drivers for the sensors. Exiting");
+-	g_main_loop_quit (data->loop);
+ }
+ 
+ static gboolean
+@@ -1170,10 +1167,18 @@ int main (int argc, char **argv)
+ 	data->previous_tilt = TILT_UNDEFINED;
+ 	data->uses_lux = TRUE;
+ 
++	data->auth = polkit_authority_get_sync (NULL, NULL);
++
++	/* Discover and open sensors (including async libssc) before owning D-Bus name */
++	if (!init_sensors (data)) {
++		g_message ("No sensors or missing kernel drivers for the sensors. Exiting");
++		free_sensor_data (data);
++		return 0;
++	}
++
+ 	/* Set up D-Bus */
+ 	setup_dbus (data, replace);
+ 
+-	data->auth = polkit_authority_get_sync (NULL, NULL);
+ 	data->loop = g_main_loop_new (NULL, TRUE);
+ 
+ 	g_unix_signal_add (SIGINT, (GSourceFunc) termination_signal_handler, data);
