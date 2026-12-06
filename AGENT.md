@@ -84,3 +84,4 @@ Read `README.md` first (status tables, Quick Start, repository map, and full ste
 
 - Fresh install follows `README.md` Quick Start (or detailed Steps 0–11): microSD first (`ROOT=sd,ufs`), `pacman -Syu`, reboot, then internal UFS install (`ROOT=ufs`). The rescue shell without display/USB modules cannot format partitions over USB on 7.4. Set the clock from the PC before running `pacman` (`date -s @$(date +%s)`) since there is no persistent RTC. After `pacman -Syu` upgrades `systemd`, wait until `pgrep pacman` is empty before rebooting. Cards failing SDR104 tuning (`-110`) need `sdhci-caps-mask <0x3 0x0>` in DT; never kill a `dd` stuck in uninterruptible D state.
 - Keep commits focused with clear *why*, tested commands, and exact scope; keep temporary logs (`logs/`) and hardware dumps out of git.
+- AI agents authoring or co-authoring commits should include an explicit `Co-Authored-By:` trailer in the commit message.

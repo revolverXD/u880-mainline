@@ -649,6 +649,8 @@ from your stock `qcom,mdss-dsi-*` nodes (`scripts/decode-panel-cmds.py`), and th
 
 ## Credits and licences
 
+Built with help from AI coding agents **Claude** (Anthropic) and **Antigravity** (Google DeepMind).
+
 Linux (GPL-2.0), the [senemos-uke-kernel-mainline](https://github.com/MCC45TR/senemos-uke-kernel-mainline) series (MIT) and the uke drivers it carries, [uke-linux-hardware-support](https://github.com/linuxgamer/uke-linux-hardware-support) (MIT, `tools/adreno-stats/`), Qualcomm's AudioReach topology and UCM
 conventions, Arch Linux ARM, KDE Plasma Mobile, Mesa, gamescope, Valve's Steam/Proton for ARM64, bkerler/edl. Our own files in this repo (scripts, notes, DT additions, overlays) are published under the
 GPL-2.0-only (see `LICENSE`). Vendor firmware and stock images are not part of this repository and keep their own licences. `stage1/initramfs/bin/busybox`, `busybox-extras` and `lib/ld-musl-aarch64.so.1` are prebuilt static aarch64 binaries of BusyBox 1.37.0 (GPL-2.0-only, source: `https://busybox.net/downloads/busybox-1.37.0.tar.bz2`) and musl libc (MIT, `https://musl.libc.org`); where exactly these two binaries were taken from was not recorded.
