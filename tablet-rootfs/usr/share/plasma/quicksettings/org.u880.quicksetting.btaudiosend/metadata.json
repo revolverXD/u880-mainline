@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "U880 Mainline"
+            }
+        ],
+        "Description": "Toggle Bluetooth Send Audio to PC mode (A2DP Source-only)",
+        "Icon": "audio-speakers",
+        "Id": "org.u880.quicksetting.btaudiosend",
+        "License": "GPL",
+        "Name": "Send to PC"
+    }
+}

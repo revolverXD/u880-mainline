@@ -13,10 +13,10 @@ usage() {
 Usage: u880-bt-audio-send <start|stop|reconnect|list-targets|status> [options]
 
 Commands:
-  start [--device <MAC>]
-      Enable A2DP Source-only mode and optionally connect/route audio to <MAC>.
-  stop [--device <MAC>]
-      Restore normal dual-role PC Bluetooth mode (and optionally disconnect <MAC>).
+  start [--device <MAC> | --auto]
+      Enable A2DP Source-only mode and optionally connect/route audio to <MAC> (or first paired PC with --auto).
+  stop [--device <MAC> | --auto]
+      Restore normal dual-role PC Bluetooth mode (and optionally disconnect <MAC> / first paired PC).
   reconnect <MAC>
       Disconnect and reconnect <MAC> using A2DP Sink profile, then set default sink.
   list-targets
@@ -81,13 +81,22 @@ connect_and_route() {
     return 1
 }
 
+first_computer_mac() {
+    cmd_list_targets | awk -F'\t' '$3 == "computer" { print $1; exit }'
+}
+
 cmd_start() {
     local mac=""
+    local auto=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --device)
                 mac="${2:?--device requires a Bluetooth MAC address}"
                 shift 2
+                ;;
+            --auto)
+                auto=1
+                shift
                 ;;
             -h|--help)
                 usage
@@ -100,6 +109,10 @@ cmd_start() {
                 ;;
         esac
     done
+
+    if [[ "$auto" -eq 1 && -z "$mac" ]]; then
+        mac="$(first_computer_mac || true)"
+    fi
 
     mkdir -p "$CONF_DIR"
     cat > "$CONF_FILE" <<'EOF'
@@ -119,11 +132,16 @@ EOF
 
 cmd_stop() {
     local mac=""
+    local auto=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --device)
                 mac="${2:?--device requires a Bluetooth MAC address}"
                 shift 2
+                ;;
+            --auto)
+                auto=1
+                shift
                 ;;
             -h|--help)
                 usage
@@ -136,6 +154,10 @@ cmd_stop() {
                 ;;
         esac
     done
+
+    if [[ "$auto" -eq 1 && -z "$mac" ]]; then
+        mac="$(first_computer_mac || true)"
+    fi
 
     local changed=0
     if [[ -f "$CONF_FILE" ]]; then

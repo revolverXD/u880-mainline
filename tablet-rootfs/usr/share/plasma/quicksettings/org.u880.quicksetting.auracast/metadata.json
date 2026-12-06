@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "U880 Mainline"
+            }
+        ],
+        "Description": "Toggle Bluetooth LE Audio Auracast broadcast sink",
+        "Icon": "network-bluetooth",
+        "Id": "org.u880.quicksetting.auracast",
+        "License": "GPL",
+        "Name": "Auracast"
+    }
+}
