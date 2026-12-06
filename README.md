@@ -176,7 +176,7 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 | `tablet-rootfs/` | mirror of every file on the tablet's root filesystem that we changed (units, udev rules, configs, scripts, QML quick settings); pushed with `scripts/tablet-config.sh` |
 | `power/`, `usb/`, `sensors/` | extra tablet config and patches grouped by area (incl. `iio-sensor-proxy` startup-race patch), with their own notes |
 | `steam/` | **`INSTALL.md`: install native ARM64 Steam, the desktop and gamescope launchers, extra Proton builds (DroidDeck, GE-Proton ARM64)**; `README-arm64.md` = how it was first assembled |
-| `scripts/` | build, firmware extraction (`extract-firmware.sh`), safe flashing (`flash-first-boot.sh`, `flash-boot-b-dd.sh`), deploy, NPU/sensor setup (`install-npu-fastrpc.sh`, `install-iio-sensor-proxy-fix.sh`), test and benchmark scripts |
+| `scripts/` | build, firmware extraction (`extract-firmware.sh`), release packaging (`package-kernel-release.sh`), safe flashing (`flash-first-boot.sh`, `flash-boot-b-dd.sh`), deploy, NPU/sensor setup (`install-npu-fastrpc.sh`, `install-iio-sensor-proxy-fix.sh`), test and benchmark scripts |
 | `tools/` | helpers & Plasma components: native Kirigami **U880 Tools** Settings KCM (`u880-tools-kcm/`), KDE System Monitor Adreno GPU plugin (`adreno-stats/`), 6-axis DSU/evdev gyro daemon (`u880-gyro/`), Hall lid switch daemon (`u880-hall-lid/`), BLE/audio/rumble tools |
 | `screenshots/` | desktop, U880 Tools, Hexagon NPU Gemma 4 web chat, Quick Settings, and ARM64 Steam/MangoHud screenshots shown above |
 
@@ -222,7 +222,7 @@ These come from mistakes and a brick on this exact model:
 > Make sure your tablet is on **`U880_B14_V3.0L.1_0311`** (do **not** take a stock OTA to `V3.0L.4+`) and read the [Safety rules](#safety-rules) first. Keep all work beside your clone directory (`SRC=$(dirname "$PWD")`).
 
 1. **Gather prerequisites & clone the repo**
-   - You need: a Linux PC, a direct USB-C cable, a 16 GB+ UHS-I microSD card (SanDisk/Samsung), ~25 GB free disk, stock firmware **`U880_B14_V3.0L.1_0311.zip`**, **`U880_root.zip`** (from the [XDA guide](https://xdaforums.com/t/guide-root-gsi-alldocube-iplay-70-mini-ultra-sd7-gen3-global.4754469/)), `bkerler/edl`, AOSP `mkbootimg`, and Clang 21 (or Nix).
+   - You need: a Linux PC, a direct USB-C cable, a 16 GB+ UHS-I microSD card (SanDisk/Samsung), ~15 GB free disk (~25 GB if compiling Linux from source), stock firmware **`U880_B14_V3.0L.1_0311.zip`**, **`U880_root.zip`** (from the [XDA guide](https://xdaforums.com/t/guide-root-gsi-alldocube-iplay-70-mini-ultra-sd7-gen3-global.4754469/)), `bkerler/edl`, AOSP `mkbootimg`, and Clang 21 or Nix *(only needed if compiling the kernel from source)*.
    ```bash
    git clone https://github.com/OWNER/u880-mainline.git mainline && cd mainline
    SRC=$(dirname "$PWD")
@@ -243,7 +243,28 @@ These come from mistakes and a brick on this exact model:
    ```
    *(Omitting `--persist` still builds the full 157-file firmware overlay; add `--persist` to carry over factory sensor calibration for auto-rotate and ambient light.)*
 
-4. **Build the Linux `7.4-rc4` kernel, DTB, initramfs & boot images**
+4. **Get the Linux `7.4.0-rc4-u880e` kernel, DTB, initramfs & boot images**
+   - **Option A (Fast — Prebuilt Kernel Release, recommended):** download the prebuilt GPL-2.0 kernel, DTB, and stripped modules from [GitHub Releases (`kernel-7.4.0-rc4-u880e`)](https://github.com/OWNER/u880-mainline/releases/tag/kernel-7.4.0-rc4-u880e) instead of compiling Linux (~10 seconds). *(The release ships zero proprietary firmware — your own extracted GPU blobs from Step 3 are packed into `initramfs.cpio.gz` locally.)*
+     ```bash
+     REL="https://github.com/OWNER/u880-mainline/releases/download/kernel-7.4.0-rc4-u880e"
+     mkdir -p prebuilt modules-out stage1/initramfs/lib/modules-ufs
+     for f in SHA256SUMS Image-7.4.0-rc4-u880e.gz dtb2-u880.dtb modules-7.4.0-rc4-u880e.tar.zst; do
+       curl -fL --retry 3 -o "prebuilt/$f" "$REL/$f"
+     done
+     (cd prebuilt && sha256sum -c --ignore-missing SHA256SUMS)
+     tar --zstd -xf prebuilt/modules-7.4.0-rc4-u880e.tar.zst -C modules-out
+
+     MK=modules-out/lib/modules/7.4.0-rc4-u880e/kernel
+     cp "$MK/drivers/ufs/host/ufs-qcom.ko" "$MK/drivers/soc/qcom/qcom_ice.ko" "$MK/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko" stage1/initramfs/lib/modules-ufs/
+     bash scripts/build-initramfs.sh
+
+     ROOT=sd,ufs KIMAGE=prebuilt/Image-7.4.0-rc4-u880e.gz scripts/make-boot-image.sh prebuilt/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
+     KIMAGE=prebuilt/Image-7.4.0-rc4-u880e.gz scripts/make-boot-image.sh prebuilt/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
+     ```
+
+   <details>
+   <summary>Option B: Build the kernel and DTB from source instead</summary>
+
    ```bash
    curl -fL --retry 3 -o linux-7.4-rc4.tar.gz https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc4.tar.gz
    tar -xf linux-7.4-rc4.tar.gz
@@ -264,6 +285,8 @@ These come from mistakes and a brick on this exact model:
    ROOT=sd,ufs scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
    scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
    ```
+
+   </details>
 
 5. **Create and flash the Arch Linux ARM microSD rootfs**
    ```bash
