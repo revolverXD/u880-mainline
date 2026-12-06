@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "KPackage/GenericQML",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "U880 Mainline"
+            }
+        ],
+        "Description": "Toggle hardware battery charge bypass (direct USB power)",
+        "Icon": "battery-good-charging",
+        "Id": "org.u880.quicksetting.chargebypass",
+        "License": "GPL",
+        "Name": "Charge Bypass"
+    }
+}

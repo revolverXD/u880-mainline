@@ -1,0 +1,1 @@
+SUBSYSTEM=="power_supply", KERNEL=="qcom-battmgr-bat", RUN+="/bin/chgrp wheel /sys%p/charge_behaviour /sys%p/charge_control_start_threshold /sys%p/charge_control_end_threshold /sys%p/charge_control_limit", RUN+="/bin/chmod 0664 /sys%p/charge_behaviour /sys%p/charge_control_start_threshold /sys%p/charge_control_end_threshold /sys%p/charge_control_limit"

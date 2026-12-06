@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# On-demand hardware Charge Bypass & Charge Limit control for U880.
+set -euo pipefail
+
+BAT="/sys/class/power_supply/qcom-battmgr-bat"
+USB="/sys/class/power_supply/qcom-battmgr-usb"
+BEHAVIOUR="$BAT/charge_behaviour"
+END_THR="$BAT/charge_control_end_threshold"
+
+usage() {
+    cat <<'EOF'
+Usage: u880-charge-bypass <on|off|toggle|limit <55..100>|status>
+
+Commands:
+  on             Enable hardware charge bypass (inhibit-charge, FCC=0)
+  off            Disable charge bypass (auto, restore full charge current)
+  toggle         Toggle charge bypass on/off
+  limit <N>      Set battery charge end threshold (55..99%, or 100 to disable cap)
+  status         Print bypass state, charge limit, battery and USB telemetry
+EOF
+}
+
+is_inhibited() {
+    [[ -r "$BEHAVIOUR" ]] && grep -q '\[inhibit-charge\]' "$BEHAVIOUR"
+}
+
+cmd_on() {
+    echo "inhibit-charge" > "$BEHAVIOUR"
+    echo "Charge Bypass: ON (inhibit-charge)"
+}
+
+cmd_off() {
+    echo "auto" > "$BEHAVIOUR"
+    echo "Charge Bypass: OFF (auto)"
+}
+
+cmd_toggle() {
+    if is_inhibited; then
+        cmd_off
+    else
+        cmd_on
+    fi
+}
+
+cmd_limit() {
+    local thr="${1:?limit requires a percentage (55..100)}"
+    if ! [[ "$thr" =~ ^[0-9]+$ ]] || (( thr < 55 || thr > 100 )); then
+        echo "Invalid limit '$thr': must be an integer between 55 and 100." >&2
+        exit 2
+    fi
+    echo "$thr" > "$END_THR"
+    if (( thr == 100 )); then
+        echo "Charge Limit: OFF (100%)"
+    else
+        echo "Charge Limit: ${thr}%"
+    fi
+}
+
+cmd_status() {
+    local bypass="OFF"
+    if is_inhibited; then
+        bypass="ON"
+    fi
+    local limit_val="N/A"
+    if [[ -r "$END_THR" ]]; then
+        limit_val="$(cat "$END_THR")%"
+        [[ "$limit_val" == "100%" ]] && limit_val="Off (100%)"
+    fi
+    local bstat bcap bcurr_ua uonline ucurr_ua uvolt_uv utype
+    bstat="$(cat "$BAT/status" 2>/dev/null || echo N/A)"
+    bcap="$(cat "$BAT/capacity" 2>/dev/null || echo N/A)"
+    bcurr_ua="$(cat "$BAT/current_now" 2>/dev/null || echo 0)"
+    uonline="$(cat "$USB/online" 2>/dev/null || echo 0)"
+    ucurr_ua="$(cat "$USB/current_now" 2>/dev/null || echo 0)"
+    uvolt_uv="$(cat "$USB/voltage_now" 2>/dev/null || echo 0)"
+    utype="$(tr ' ' '\n' < "$USB/usb_type" 2>/dev/null | sed -n 's/^\[\(.*\)\]$/\1/p' || echo Unknown)"
+
+    python3 -c '
+import sys
+bypass, limit_val, bstat, bcap, bcurr, uonline, ucurr, uvolt, utype = sys.argv[1:]
+print(f"Charge Bypass: {bypass}")
+print(f"Charge Limit:  {limit_val}")
+print(f"Battery:       {bcap}% ({bstat}), {int(bcurr)/1000.0:.1f} mA")
+print(f"USB:           online={uonline} ({utype}), {int(uvolt)/1e6:.2f} V, {int(ucurr)/1000.0:.0f} mA")
+' "$bypass" "$limit_val" "$bstat" "$bcap" "$bcurr_ua" "$uonline" "$ucurr_ua" "$uvolt_uv" "${utype:-Unknown}"
+}
+
+case "${1:-}" in
+    on)
+        cmd_on
+        ;;
+    off)
+        cmd_off
+        ;;
+    toggle)
+        cmd_toggle
+        ;;
+    limit)
+        shift
+        cmd_limit "${1:-}"
+        ;;
+    status)
+        cmd_status
+        ;;
+    -h|--help|"")
+        usage
+        exit 0
+        ;;
+    *)
+        echo "Unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

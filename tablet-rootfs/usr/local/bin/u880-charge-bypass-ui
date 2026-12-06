@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Touch-friendly PyQt6 mini-app for U880 hardware Charge Bypass and Charge Limit."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+BAT_DIR = Path("/sys/class/power_supply/qcom-battmgr-bat")
+USB_DIR = Path("/sys/class/power_supply/qcom-battmgr-usb")
+LIMIT_PRESETS = [(100, "Off (100%)"), (80, "80%"), (85, "85%"), (90, "90%")]
+
+
+def read_text(path: Path, default: str = "") -> str:
+    try:
+        return path.read_text().strip()
+    except Exception:
+        return default
+
+
+def read_int(path: Path, default: int = 0) -> int:
+    try:
+        return int(path.read_text().strip())
+    except Exception:
+        return default
+
+
+class ChargeBypassWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Charge Bypass")
+        self.setMinimumWidth(390)
+        self._build_ui()
+        self.refresh_state()
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh_state)
+        self.timer.start(2000)
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 20, 20, 20)
+        root.setSpacing(14)
+
+        title = QLabel("Charge Bypass")
+        title_font = QFont()
+        title_font.setPointSize(16)
+        title_font.setBold(True)
+        title.setFont(title_font)
+        root.addWidget(title)
+
+        self.status_badge = QLabel("Normal Charging")
+        self.status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_badge.setMinimumHeight(40)
+        root.addWidget(self.status_badge)
+
+        # Live telemetry card
+        card = QFrame()
+        card.setFrameShape(QFrame.Shape.StyledPanel)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setSpacing(6)
+
+        self.bat_label = QLabel("Battery: ...")
+        self.usb_label = QLabel("USB: ...")
+        self.limit_label = QLabel("Charge Limit: ...")
+        for lbl in (self.bat_label, self.usb_label, self.limit_label):
+            lbl.setWordWrap(True)
+            card_layout.addWidget(lbl)
+        root.addWidget(card)
+
+        # Big toggle button
+        self.toggle_btn = QPushButton("Turn Charge Bypass ON")
+        self.toggle_btn.setMinimumHeight(52)
+        btn_font = QFont()
+        btn_font.setPointSize(13)
+        btn_font.setBold(True)
+        self.toggle_btn.setFont(btn_font)
+        self.toggle_btn.clicked.connect(self.on_toggle)
+        root.addWidget(self.toggle_btn)
+
+        # Quick Charge Limit buttons
+        cap_title = QLabel("Battery Charge Limit (SoC Cap)")
+        cap_title.setStyleSheet("color: #9aa0a6; font-size: 12px;")
+        root.addWidget(cap_title)
+
+        limit_row = QHBoxLayout()
+        limit_row.setSpacing(8)
+        self.limit_buttons = {}
+        for val, label in LIMIT_PRESETS:
+            btn = QPushButton(label)
+            btn.setMinimumHeight(42)
+            btn.clicked.connect(lambda _checked=False, v=val: self.on_set_limit(v))
+            self.limit_buttons[val] = btn
+            limit_row.addWidget(btn)
+        root.addLayout(limit_row)
+
+        self.note_label = QLabel()
+        self.note_label.setWordWrap(True)
+        self.note_label.setStyleSheet("color: #9aa0a6; font-size: 11px;")
+        root.addWidget(self.note_label)
+
+    def _is_bypass_on(self) -> bool:
+        return "[inhibit-charge]" in read_text(BAT_DIR / "charge_behaviour")
+
+    def refresh_state(self):
+        bypass = self._is_bypass_on()
+        cap = read_text(BAT_DIR / "capacity", "?")
+        bstat = read_text(BAT_DIR / "status", "Unknown")
+        bcurr_ma = read_int(BAT_DIR / "current_now", 0) / 1000.0
+        end_thr = read_int(BAT_DIR / "charge_control_end_threshold", 100)
+
+        uonline = read_int(USB_DIR / "online", 0)
+        ucurr_ma = read_int(USB_DIR / "current_now", 0) / 1000.0
+        uvolt_v = read_int(USB_DIR / "voltage_now", 0) / 1_000_000.0
+        utype_raw = read_text(USB_DIR / "usb_type", "Unknown")
+        utype = "Unknown"
+        for tok in utype_raw.split():
+            if tok.startswith("[") and tok.endswith("]"):
+                utype = tok[1:-1]
+                break
+
+        if bypass:
+            self.status_badge.setText("Bypass ON — Direct USB Power")
+            self.status_badge.setStyleSheet(
+                "background-color: #1e7e34; color: white; border-radius: 8px; "
+                "font-weight: bold; font-size: 14px; padding: 6px;"
+            )
+            self.toggle_btn.setText("Turn Charge Bypass OFF")
+            self.toggle_btn.setStyleSheet(
+                "background-color: #c62828; color: white; border-radius: 10px;"
+            )
+        else:
+            self.status_badge.setText("Normal Charging")
+            self.status_badge.setStyleSheet(
+                "background-color: #424242; color: #e0e0e0; border-radius: 8px; "
+                "font-weight: bold; font-size: 14px; padding: 6px;"
+            )
+            self.toggle_btn.setText("Turn Charge Bypass ON")
+            self.toggle_btn.setStyleSheet(
+                "background-color: #1565c0; color: white; border-radius: 10px;"
+            )
+
+        self.bat_label.setText(f"Battery: {cap}% ({bstat}) · {bcurr_ma:+.0f} mA")
+        if uonline:
+            self.usb_label.setText(f"USB: Online ({utype}) · {uvolt_v:.2f} V · {ucurr_ma:.0f} mA")
+        else:
+            self.usb_label.setText("USB: Unplugged")
+
+        self.limit_label.setText(
+            "Charge Limit: Off (100%)" if end_thr >= 100 else f"Charge Limit: {end_thr}%"
+        )
+
+        for val, btn in self.limit_buttons.items():
+            if val == end_thr:
+                btn.setStyleSheet(
+                    "background-color: #1565c0; color: white; border-radius: 6px; font-weight: bold;"
+                )
+            else:
+                btn.setStyleSheet("")
+
+    def _run_cmd(self, args: list[str]):
+        res = subprocess.run(["u880-charge-bypass", *args], capture_output=True, text=True, timeout=5)
+        if res.returncode != 0:
+            self.note_label.setText((res.stderr or res.stdout or "Command failed").strip())
+        else:
+            self.note_label.setText("")
+        self.refresh_state()
+
+    def on_toggle(self):
+        self._run_cmd(["off" if self._is_bypass_on() else "on"])
+
+    def on_set_limit(self, val: int):
+        self._run_cmd(["limit", str(val)])
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("u880-charge-bypass-ui")
+    win = ChargeBypassWindow()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

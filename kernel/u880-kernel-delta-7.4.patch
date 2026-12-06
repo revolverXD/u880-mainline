@@ -415,7 +415,20 @@
  };
  
  #define BATTMGR_BAT_STATUS		0x1
-@@ -361,6 +363,29 @@
+@@ -260,6 +262,12 @@
+ 	unsigned int charge_count;
+ 	unsigned int charge_ctrl_start;
+ 	unsigned int charge_ctrl_end;
++	unsigned int charge_ctrl_limit;
++	unsigned int charge_ctrl_limit_max;
++	unsigned int user_ctrl_start;
++	unsigned int user_ctrl_end;
++	bool user_charge_limit_set;
++	bool charge_inhibit;
+ 	char model_number[BATTMGR_STRING_LEN];
+ 	char serial_number[BATTMGR_STRING_LEN];
+ 	char oem_info[BATTMGR_STRING_LEN];
+@@ -361,6 +369,29 @@
  	return battmgr->error;
  }
  
@@ -445,17 +458,17 @@
  static int qcom_battmgr_request_property(struct qcom_battmgr *battmgr, int opcode,
  					 int property, u32 value)
  {
-@@ -372,6 +397,20 @@
- 		.property = cpu_to_le32(property),
+@@ -373,6 +404,21 @@
  		.value = cpu_to_le32(value),
  	};
-+
+ 
 +	if (battmgr->variant == QCOM_BATTMGR_UKE) {
-+		if (opcode == BATTMGR_BAT_PROPERTY_SET)
++		if (opcode == BATTMGR_BAT_PROPERTY_SET && qcom_battmgr_uke_oem)
 +			return -EOPNOTSUPP;
-+		if (opcode == BATTMGR_BAT_PROPERTY_GET) {
++		if (opcode == BATTMGR_BAT_PROPERTY_GET ||
++		    opcode == BATTMGR_BAT_PROPERTY_SET) {
 +			/* OEM power units are unqualified; userspace can use voltage/current. */
-+			if (property == BATT_POWER_NOW)
++			if (opcode == BATTMGR_BAT_PROPERTY_GET && property == BATT_POWER_NOW)
 +				return -ENODATA;
 +			property = qcom_battmgr_uke_battery_property(property, true);
 +			if (property < 0)
@@ -463,10 +476,234 @@
 +			request.property = cpu_to_le32(property);
 +		}
 +	}
- 
++
  	return qcom_battmgr_request(battmgr, &request, sizeof(request));
  }
-@@ -989,6 +1028,9 @@
+ 
+@@ -448,6 +494,8 @@
+ 	[POWER_SUPPLY_PROP_INTERNAL_RESISTANCE] = BATT_RESISTANCE,
+ 	[POWER_SUPPLY_PROP_STATE_OF_HEALTH] = BATT_SOH,
+ 	[POWER_SUPPLY_PROP_POWER_NOW] = BATT_POWER_NOW,
++	[POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT] = BATT_CHG_CTRL_LIM,
++	[POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX] = BATT_CHG_CTRL_LIM_MAX,
+ 	[POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD] = BATT_CHG_CTRL_START_THR,
+ 	[POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD] = BATT_CHG_CTRL_END_THR,
+ };
+@@ -458,6 +506,9 @@
+ 	unsigned int prop;
+ 	int ret;
+ 
++	if (psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
++		return 0;
++
+ 	if (psp >= ARRAY_SIZE(sm8350_bat_prop_map))
+ 		return -EINVAL;
+ 
+@@ -629,10 +680,31 @@
+ 		val->intval = battmgr->status.charge_time;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
+-		val->intval = battmgr->info.charge_ctrl_start;
++		if (battmgr->info.charge_inhibit)
++			val->intval = battmgr->info.user_charge_limit_set ?
++				      battmgr->info.user_ctrl_start :
++				      (CHARGE_CTRL_END_THR_MAX - CHARGE_CTRL_DELTA_SOC);
++		else
++			val->intval = battmgr->info.charge_ctrl_start;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
+-		val->intval = battmgr->info.charge_ctrl_end;
++		if (battmgr->info.charge_inhibit)
++			val->intval = battmgr->info.user_charge_limit_set ?
++				      battmgr->info.user_ctrl_end :
++				      CHARGE_CTRL_END_THR_MAX;
++		else
++			val->intval = battmgr->info.charge_ctrl_end;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
++		val->intval = battmgr->info.charge_ctrl_limit;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
++		val->intval = battmgr->info.charge_ctrl_limit_max;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		val->intval = battmgr->info.charge_inhibit ?
++			      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
++			      POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+ 		break;
+ 	case POWER_SUPPLY_PROP_MANUFACTURE_YEAR:
+ 		val->intval = battmgr->info.year;
+@@ -660,13 +732,13 @@
+ }
+ 
+ static int qcom_battmgr_set_charge_control(struct qcom_battmgr *battmgr,
+-					   u32 target_soc, u32 delta_soc)
++					   bool enable, u32 target_soc, u32 delta_soc)
+ {
+ 	struct qcom_battmgr_charge_ctrl_request request = {
+ 		.hdr.owner = cpu_to_le32(PMIC_GLINK_OWNER_BATTMGR),
+ 		.hdr.type = cpu_to_le32(PMIC_GLINK_REQ_RESP),
+ 		.hdr.opcode = cpu_to_le32(BATTMGR_CHG_CTRL_LIMIT_EN),
+-		.enable = cpu_to_le32(1),
++		.enable = cpu_to_le32(enable ? 1 : 0),
+ 		.target_soc = cpu_to_le32(target_soc),
+ 		.delta_soc = cpu_to_le32(delta_soc),
+ 	};
+@@ -697,14 +769,18 @@
+ 	}
+ 
+ 	mutex_lock(&battmgr->lock);
+-	ret = qcom_battmgr_set_charge_control(battmgr, target_soc, delta_soc);
++	ret = qcom_battmgr_set_charge_control(battmgr, true, target_soc, delta_soc);
+ 	mutex_unlock(&battmgr->lock);
+ 	if (!ret) {
+ 		battmgr->info.charge_ctrl_start = start_soc;
+ 		battmgr->info.charge_ctrl_end = target_soc;
++		battmgr->info.user_ctrl_start = start_soc;
++		battmgr->info.user_ctrl_end = target_soc;
++		battmgr->info.user_charge_limit_set = true;
++		battmgr->info.charge_inhibit = false;
+ 	}
+ 
+-	return 0;
++	return ret;
+ }
+ 
+ static int qcom_battmgr_set_charge_end_threshold(struct qcom_battmgr *battmgr, int end_soc)
+@@ -718,14 +794,79 @@
+ 		delta_soc = end_soc - battmgr->info.charge_ctrl_start;
+ 
+ 	mutex_lock(&battmgr->lock);
+-	ret = qcom_battmgr_set_charge_control(battmgr, end_soc, delta_soc);
++	ret = qcom_battmgr_set_charge_control(battmgr, end_soc < CHARGE_CTRL_END_THR_MAX,
++					      end_soc, delta_soc);
+ 	mutex_unlock(&battmgr->lock);
+ 	if (!ret) {
+ 		battmgr->info.charge_ctrl_start = end_soc - delta_soc;
+ 		battmgr->info.charge_ctrl_end = end_soc;
++		battmgr->info.user_ctrl_start = end_soc - delta_soc;
++		battmgr->info.user_ctrl_end = end_soc;
++		battmgr->info.user_charge_limit_set = (end_soc < CHARGE_CTRL_END_THR_MAX);
++		battmgr->info.charge_inhibit = false;
+ 	}
+ 
+-	return 0;
++	return ret;
++}
++
++static int qcom_battmgr_set_charge_limit(struct qcom_battmgr *battmgr, int level)
++{
++	int ret;
++
++	if (battmgr->info.charge_ctrl_limit_max > 0)
++		level = clamp_t(int, level, 0, battmgr->info.charge_ctrl_limit_max);
++	else
++		level = max(level, 0);
++
++	mutex_lock(&battmgr->lock);
++	ret = qcom_battmgr_request_property(battmgr, BATTMGR_BAT_PROPERTY_SET,
++					    BATT_CHG_CTRL_LIM, level);
++	mutex_unlock(&battmgr->lock);
++	if (!ret)
++		battmgr->info.charge_ctrl_limit = level;
++
++	return ret;
++}
++
++static int qcom_battmgr_set_charge_behaviour(struct qcom_battmgr *battmgr, int behaviour)
++{
++	bool enable;
++	u32 end_soc, delta_soc;
++	int ret;
++
++	switch (behaviour) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		mutex_lock(&battmgr->lock);
++		ret = qcom_battmgr_set_charge_control(battmgr, true, 5, 1);
++		mutex_unlock(&battmgr->lock);
++		if (!ret)
++			battmgr->info.charge_inhibit = true;
++		return ret;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++		if (battmgr->info.user_charge_limit_set) {
++			end_soc = battmgr->info.user_ctrl_end ?: CHARGE_CTRL_END_THR_MAX;
++			delta_soc = CHARGE_CTRL_DELTA_SOC;
++			if (battmgr->info.user_ctrl_start && end_soc > battmgr->info.user_ctrl_start)
++				delta_soc = end_soc - battmgr->info.user_ctrl_start;
++			enable = (end_soc < CHARGE_CTRL_END_THR_MAX);
++		} else {
++			end_soc = CHARGE_CTRL_END_THR_MAX;
++			delta_soc = CHARGE_CTRL_DELTA_SOC;
++			enable = false;
++		}
++
++		mutex_lock(&battmgr->lock);
++		ret = qcom_battmgr_set_charge_control(battmgr, enable, end_soc, delta_soc);
++		mutex_unlock(&battmgr->lock);
++		if (!ret) {
++			battmgr->info.charge_inhibit = false;
++			battmgr->info.charge_ctrl_start = end_soc - delta_soc;
++			battmgr->info.charge_ctrl_end = end_soc;
++		}
++		return ret;
++	default:
++		return -EINVAL;
++	}
+ }
+ 
+ static int qcom_battmgr_charge_control_thresholds_init(struct qcom_battmgr *battmgr)
+@@ -752,6 +893,9 @@
+ 
+ 		battmgr->info.charge_ctrl_start = start_soc;
+ 		battmgr->info.charge_ctrl_end = end_soc;
++		battmgr->info.user_ctrl_start = start_soc;
++		battmgr->info.user_ctrl_end = end_soc;
++		battmgr->info.user_charge_limit_set = true;
+ 	}
+ 
+ 	return 0;
+@@ -763,6 +907,8 @@
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 		return 1;
+ 	default:
+ 		return 0;
+@@ -785,6 +931,10 @@
+ 		return qcom_battmgr_set_charge_start_threshold(battmgr, pval->intval);
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
+ 		return qcom_battmgr_set_charge_end_threshold(battmgr, pval->intval);
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
++		return qcom_battmgr_set_charge_limit(battmgr, pval->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		return qcom_battmgr_set_charge_behaviour(battmgr, pval->intval);
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -918,8 +1068,11 @@
+ 	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
+ 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
+ 	POWER_SUPPLY_PROP_POWER_NOW,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
+ 	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
+ 	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ };
+ 
+ static const struct power_supply_desc sm8550_bat_psy_desc = {
+@@ -930,6 +1083,8 @@
+ 	.get_property = qcom_battmgr_bat_get_property,
+ 	.set_property = qcom_battmgr_bat_set_property,
+ 	.property_is_writeable = qcom_battmgr_bat_is_writeable,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ };
+ 
+ static int qcom_battmgr_ac_get_property(struct power_supply *psy,
+@@ -989,6 +1144,9 @@
  		return -EINVAL;
  
  	prop = sm8350_usb_prop_map[psp];
@@ -476,12 +713,10 @@
  
  	mutex_lock(&battmgr->lock);
  	ret = qcom_battmgr_request_property(battmgr, BATTMGR_USB_PROPERTY_GET, prop, 0);
-@@ -1042,6 +1084,62 @@
- 	}
- 
+@@ -1044,6 +1202,62 @@
  	return 0;
-+}
-+
+ }
+ 
 +static int qcom_battmgr_usb_set_property(struct power_supply *psy,
 +				       enum power_supply_property psp,
 +				       const union power_supply_propval *val)
@@ -536,10 +771,12 @@
 +
 +	return battmgr->variant == QCOM_BATTMGR_UKE &&
 +	       psp == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT;
- }
- 
++}
++
  static const enum power_supply_property sc8280xp_usb_props[] = {
-@@ -1082,6 +1180,8 @@
+ 	POWER_SUPPLY_PROP_ONLINE,
+ };
+@@ -1082,6 +1296,8 @@
  	.properties = sm8350_usb_props,
  	.num_properties = ARRAY_SIZE(sm8350_usb_props),
  	.get_property = qcom_battmgr_usb_get_property,
@@ -548,7 +785,7 @@
  	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
  		     BIT(POWER_SUPPLY_USB_TYPE_SDP)     |
  		     BIT(POWER_SUPPLY_USB_TYPE_DCP)     |
-@@ -1203,6 +1303,8 @@
+@@ -1203,6 +1419,8 @@
  
  	notification = le32_to_cpu(msg->notification);
  	notification &= 0xff;
@@ -557,7 +794,7 @@
  	switch (notification) {
  	case NOTIF_BAT_INFO:
  		battmgr->info.valid = false;
-@@ -1409,6 +1511,15 @@
+@@ -1409,6 +1627,15 @@
  	switch (opcode) {
  	case BATTMGR_BAT_PROPERTY_GET:
  		property = le32_to_cpu(resp->intval.property);
@@ -573,7 +810,7 @@
  		if (property == BATT_MODEL_NAME) {
  			if (payload_len != sizeof(resp->strval)) {
  				dev_warn(battmgr->dev,
-@@ -1460,17 +1571,38 @@
+@@ -1460,17 +1687,38 @@
  			battmgr->info.voltage_max = le32_to_cpu(resp->intval.value);
  			break;
  		case BATT_CURR_NOW:
@@ -615,7 +852,20 @@
  			break;
  		case BATT_CYCLE_COUNT:
  			battmgr->info.cycle_count = le32_to_cpu(resp->intval.value);
-@@ -1540,6 +1672,7 @@
+@@ -1496,6 +1744,12 @@
+ 		case BATT_POWER_NOW:
+ 			battmgr->status.power_now = le32_to_cpu(resp->intval.value);
+ 			break;
++		case BATT_CHG_CTRL_LIM:
++			battmgr->info.charge_ctrl_limit = le32_to_cpu(resp->intval.value);
++			break;
++		case BATT_CHG_CTRL_LIM_MAX:
++			battmgr->info.charge_ctrl_limit_max = le32_to_cpu(resp->intval.value);
++			break;
+ 		case BATT_CHG_CTRL_START_THR:
+ 			battmgr->info.charge_ctrl_start = le32_to_cpu(resp->intval.value);
+ 			break;
+@@ -1540,6 +1794,7 @@
  		case USB_INPUT_CURR_LIMIT:
  			battmgr->usb.current_limit = le32_to_cpu(resp->intval.value);
  			break;
@@ -623,11 +873,12 @@
  		case USB_ADAP_TYPE:
  			battmgr->usb.usb_type = le32_to_cpu(resp->intval.value);
  			break;
-@@ -1584,12 +1717,18 @@
+@@ -1584,12 +1839,19 @@
  		}
  		break;
  	case BATTMGR_REQUEST_NOTIFICATION:
 +		break;
++	case BATTMGR_BAT_PROPERTY_SET:
 +	case BATTMGR_USB_PROPERTY_SET:
 +		if (payload_len != sizeof(resp->intval))
 +			return;
@@ -643,7 +894,7 @@
  	}
  
  out_complete:
-@@ -1601,6 +1740,9 @@
+@@ -1601,6 +1863,9 @@
  	const struct pmic_glink_hdr *hdr = data;
  	struct qcom_battmgr *battmgr = priv;
  	unsigned int opcode = le32_to_cpu(hdr->opcode);
@@ -653,7 +904,7 @@
  
  	if (opcode == BATTMGR_NOTIFICATION)
  		qcom_battmgr_notification(battmgr, data, len);
-@@ -1680,7 +1822,12 @@
+@@ -1680,7 +1945,12 @@
  	init_completion(&battmgr->ack);
  
  	match = of_match_device(qcom_battmgr_of_variants, dev->parent);
@@ -667,6 +918,16 @@
  		battmgr->variant = (unsigned long)match->data;
  	else
  		battmgr->variant = QCOM_BATTMGR_SM8350;
+@@ -1717,7 +1987,8 @@
+ 			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
+ 					     "failed to register wireless charing power supply\n");
+ 	} else {
+-		if (battmgr->variant == QCOM_BATTMGR_SM8550)
++		if (battmgr->variant == QCOM_BATTMGR_SM8550 ||
++		    (battmgr->variant == QCOM_BATTMGR_UKE && !qcom_battmgr_uke_oem))
+ 			psy_desc = &sm8550_bat_psy_desc;
+ 		else
+ 			psy_desc = &sm8350_bat_psy_desc;
 --- a/drivers/power/reset/nvmem-reboot-mode.c
 +++ b/drivers/power/reset/nvmem-reboot-mode.c
 @@ -55,6 +55,9 @@
