@@ -6,7 +6,7 @@
   - per a/b pair, swap the two partition TYPE GUIDs (the active slot carries the other one) and toggle the 0x04 "active" bit
     of attribute byte 6; boot_<slot>: target = 0x7f (priority 3, active, retry 7, successful), other = 0x3a (priority 2, retry 7);
   - rewrite the entry array in BOTH copies and recompute the entry-array CRC and both header CRCs.
-It never talks to the tablet. Writing is left to the generated shell script, which the user runs (CLAUDE.md rule 1).
+It never talks to the tablet. Writing is left to the generated shell script, which the user runs (AGENT.md rule 1).
 
 usage:
   u880-ab.py read  <dir>                      # prints the edl commands that fetch the 6-sector heads/tails of LUN 0,1,2,4 into <dir>
