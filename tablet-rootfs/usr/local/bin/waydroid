@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Droidloom <-> Waydroid compatibility proxy for Plasma Mobile's Waydroid Quick Tile
+# and U880 Tools KCM. Translates `waydroid` CLI calls into `droidloom.service` /
+# `droidloomd.service` / `droidloomctl` operations without modifying packaged Plasma files.
+set -euo pipefail
+
+is_session_running() {
+    systemctl --user is-active --quiet droidloom.service 2>/dev/null
+}
+
+is_container_running() {
+    systemctl is-active --quiet droidloomd.service 2>/dev/null
+}
+
+cmd_status() {
+    local sess="STOPPED"
+    local cont="STOPPED"
+    if is_session_running; then
+        sess="RUNNING"
+        cont="RUNNING"
+    elif is_container_running; then
+        cont="RUNNING"
+    fi
+    printf 'Session:\t%s\n' "$sess"
+    printf 'Container:\t%s\n' "$cont"
+    printf 'Vendor type:\tMAINLINE\n'
+    printf 'Backend:\tdroidloom\n'
+}
+
+cmd_session() {
+    local sub="${1:-}"
+    case "$sub" in
+        start)
+            systemctl --user start droidloom.service
+            ;;
+        stop)
+            systemctl --user stop droidloom.service
+            ;;
+        *)
+            echo "Usage: waydroid session <start|stop>" >&2
+            return 2
+            ;;
+    esac
+}
+
+cmd_container() {
+    local sub="${1:-}"
+    case "$sub" in
+        start)
+            systemctl start droidloomd.service
+            ;;
+        stop)
+            systemctl stop droidloomd.service
+            ;;
+        restart)
+            systemctl restart droidloomd.service
+            ;;
+        *)
+            echo "Usage: waydroid container <start|stop|restart>" >&2
+            return 2
+            ;;
+    esac
+}
+
+cmd_prop() {
+    local sub="${1:-}"
+    local key="${2:-}"
+    case "$sub" in
+        get)
+            case "$key" in
+                persist.waydroid.multi_windows) echo "true" ;;
+                persist.waydroid.suspend)       echo "false" ;;
+                persist.waydroid.uevent)        echo "false" ;;
+                *)                              echo "" ;;
+            esac
+            ;;
+        set)
+            # No-op compatibility stub for Waydroid KCM property writes
+            return 0
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+}
+
+case "${1:-status}" in
+    status)
+        cmd_status
+        ;;
+    session)
+        shift
+        cmd_session "$@"
+        ;;
+    container)
+        shift
+        cmd_container "$@"
+        ;;
+    show-full-ui)
+        systemctl --user start droidloom.service
+        ;;
+    prop)
+        shift
+        cmd_prop "$@"
+        ;;
+    app)
+        shift
+        if [[ "${1:-}" == "list" ]] && command -v droidloomctl >/dev/null 2>&1; then
+            droidloomctl list 2>/dev/null || true
+        fi
+        ;;
+    -V|--version)
+        echo "waydroid-droidloom-proxy 1.0"
+        ;;
+    *)
+        cmd_status
+        ;;
+esac

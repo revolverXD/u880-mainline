@@ -6,7 +6,7 @@ TAB=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --tab)
-            TAB="${2:?--tab requires bypass, a2dp, auracast, or npu}"
+            TAB="${2:?--tab requires bypass, a2dp, auracast, npu, or sound}"
             shift 2
             ;;
         *)
@@ -22,8 +22,8 @@ else
     rm -f "$HINT_FILE"
 fi
 
-if command -v plasma-open-settings >/dev/null 2>&1; then
-    exec plasma-open-settings kcm_u880tools
-else
+if command -v kcmshell6 >/dev/null 2>&1; then
     exec kcmshell6 kcm_u880tools
+else
+    exec plasma-open-settings kcm_u880tools
 fi

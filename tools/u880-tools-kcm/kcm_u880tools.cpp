@@ -6,10 +6,13 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include <QVariantMap>
 
 namespace {
@@ -106,37 +109,97 @@ QString pickChoice(const QString &val, const QStringList &allowed, const QString
 
 KcmU880Tools::KcmU880Tools(QObject *parent, const KPluginMetaData &metaData)
     : KQuickConfigModule(parent, metaData)
-    , m_initialTab(consumeInitialTab())
     , m_llmModelsDir(QDir::homePath() + QStringLiteral("/models"))
 {
+    consumeInitialTab(&m_initialTab, &m_initialSubTab);
+    m_flashMaxBrightness = qMax(1, readSysfsInt(QStringLiteral("/sys/class/leds/white:flash/max_brightness"), 255));
     setButtons(KQuickConfigModule::NoAdditionalButton);
     refreshBattery();
+    refreshPlugConfig();
+    refreshPerf();
+    refreshDisplaySensors();
     refreshAudio();
+    refreshHardware();
     refreshNpu();
+    refreshServices();
+    refreshCompat();
+    refreshDsp();
+
+    const QString stateDir = qEnvironmentVariable(
+        "XDG_STATE_HOME", QDir::homePath() + QStringLiteral("/.local/state"));
+    const QString stateFile = stateDir + QStringLiteral("/u880-sound-mode");
+    const QString presetsDir = dspPresetsDir();
+    QDir().mkpath(stateDir);
+    QDir().mkpath(presetsDir);
+    if (!QFile::exists(stateFile)) {
+        QFile f(stateFile);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            f.write("Off\n");
+        }
+    }
+    m_dspWatcher.addPath(stateFile);
+    m_dspWatcher.addPath(presetsDir);
+    auto onDspFsChanged = [this, stateFile]() {
+        if (QFile::exists(stateFile) && !m_dspWatcher.files().contains(stateFile)) {
+            m_dspWatcher.addPath(stateFile);
+        }
+        if (!m_dspBusy) {
+            refreshDsp();
+        }
+    };
+    connect(&m_dspWatcher, &QFileSystemWatcher::fileChanged, this, onDspFsChanged);
+    connect(&m_dspWatcher, &QFileSystemWatcher::directoryChanged, this, onDspFsChanged);
 }
 
-int KcmU880Tools::consumeInitialTab()
+void KcmU880Tools::consumeInitialTab(int *mainTab, int *subTab)
 {
+    *mainTab = 0;
+    *subTab = 0;
     const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR", QStringLiteral("/tmp"));
     const QString hintPath = runtimeDir + QStringLiteral("/u880-tools-tab");
     QFile file(hintPath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return 0;
+        return;
     }
     const QString val = QString::fromUtf8(file.readAll()).trimmed().toLower();
     file.close();
     file.remove();
 
-    if (val == QLatin1String("a2dp")) {
-        return 1;
+    if (val == QLatin1String("bypass") || val == QLatin1String("charge") || val == QLatin1String("power")) {
+        *mainTab = 0; *subTab = 0;
+    } else if (val == QLatin1String("perf") || val == QLatin1String("thermal")) {
+        *mainTab = 0; *subTab = 1;
+    } else if (val == QLatin1String("display") || val == QLatin1String("refresh")) {
+        *mainTab = 1; *subTab = 0;
+    } else if (val == QLatin1String("sensors") || val == QLatin1String("gyro") || val == QLatin1String("lid")) {
+        *mainTab = 1; *subTab = 1;
+    } else if (val == QLatin1String("a2dp") || val == QLatin1String("audio")) {
+        *mainTab = 2; *subTab = 0;
+    } else if (val == QLatin1String("auracast")) {
+        *mainTab = 2; *subTab = 1;
+    } else if (val == QLatin1String("speakers")) {
+        *mainTab = 2; *subTab = 2;
+    } else if (val == QLatin1String("sound") || val == QLatin1String("dsp") || val == QLatin1String("eq")) {
+        *mainTab = 3; *subTab = 0;
+    } else if (val == QLatin1String("hardware") || val == QLatin1String("torch") || val == QLatin1String("haptics")) {
+        *mainTab = 4; *subTab = 0;
+    } else if (val == QLatin1String("usbc") || val == QLatin1String("system")) {
+        *mainTab = 4; *subTab = 1;
+    } else if (val == QLatin1String("npu") || val == QLatin1String("llm") || val == QLatin1String("ai")) {
+        *mainTab = 5; *subTab = 0;
+    } else if (val == QLatin1String("droidloom") || val == QLatin1String("waydroid") || val == QLatin1String("android")) {
+        *mainTab = 5; *subTab = 1;
+    } else if (val == QLatin1String("services")) {
+        *mainTab = 5; *subTab = 2;
     }
-    if (val == QLatin1String("auracast")) {
-        return 2;
-    }
-    if (val == QLatin1String("npu") || val == QLatin1String("llm") || val == QLatin1String("ai")) {
-        return 3;
-    }
-    return 0;
+}
+
+QString KcmU880Tools::plugConfigFilePath()
+{
+    const QString cfgHome = qEnvironmentVariable(
+        "XDG_CONFIG_HOME",
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+    return cfgHome + QStringLiteral("/u880/plug-automation.json");
 }
 
 QString KcmU880Tools::wireplumberConfDir()
@@ -291,6 +354,20 @@ void KcmU880Tools::refreshAudio()
         }
         m_a2dpTargets = targets;
         Q_EMIT audioChanged();
+        QString defaultMac;
+        for (const QVariant &v : targets) {
+            const QVariantMap m = v.toMap();
+            const QString mac = m.value(QStringLiteral("mac")).toString();
+            const QString lbl = m.value(QStringLiteral("label")).toString();
+            if (!mac.isEmpty() && lbl.contains(QLatin1String("[Connected]"))) {
+                defaultMac = mac;
+                break;
+            }
+            if (defaultMac.isEmpty() && !mac.isEmpty()) {
+                defaultMac = mac;
+            }
+        }
+        refreshA2dpCodecs(defaultMac);
         btProc->deleteLater();
     });
     btProc->start(QStringLiteral("/usr/local/bin/u880-bt-audio-send"), {QStringLiteral("list-targets")});
@@ -351,6 +428,108 @@ void KcmU880Tools::reconnectA2dp(const QString &mac)
     if (!mac.isEmpty()) {
         runAudioAction({QStringLiteral("reconnect"), mac}, true);
     }
+}
+
+void KcmU880Tools::refreshA2dpCodecs(const QString &mac)
+{
+    const QString cleanMac = mac.trimmed();
+    if (cleanMac.isEmpty()) {
+        m_a2dpCodecs.clear();
+        m_a2dpActiveCodec.clear();
+        Q_EMIT audioChanged();
+        return;
+    }
+
+    QString cardName = QStringLiteral("bluez_card.") + cleanMac;
+    cardName.replace(QLatin1Char(':'), QLatin1Char('_'));
+
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, cardName](int exitCode, QProcess::ExitStatus) {
+        QVariantList codecs;
+        QString activeProfile;
+        if (exitCode == 0) {
+            const QString out = QString::fromUtf8(proc->readAllStandardOutput());
+            bool inCard = false;
+            bool inProfiles = false;
+            static const QRegularExpression profRe(
+                QStringLiteral("^\\s+(a2dp-sink[^:]*):\\s+(.+?)\\s+\\(sinks:.*available:\\s+yes\\)"));
+            static const QRegularExpression codecRe(QStringLiteral("codec\\s+([^\\)]+)\\)"));
+
+            for (const QString &line : out.split(QLatin1Char('\n'))) {
+                const QString trimmed = line.trimmed();
+                if (trimmed.startsWith(QLatin1String("Name: "))) {
+                    inCard = (trimmed.mid(6).trimmed() == cardName);
+                    inProfiles = false;
+                    continue;
+                }
+                if (!inCard) {
+                    continue;
+                }
+                if (trimmed == QLatin1String("Profiles:")) {
+                    inProfiles = true;
+                    continue;
+                }
+                if (trimmed.startsWith(QLatin1String("Active Profile:"))) {
+                    inProfiles = false;
+                    activeProfile = trimmed.mid(15).trimmed();
+                    break;
+                }
+                if (inProfiles) {
+                    const QRegularExpressionMatch m = profRe.match(line);
+                    if (m.hasMatch()) {
+                        const QString prof = m.captured(1).trimmed();
+                        const QString desc = m.captured(2).trimmed();
+                        QString label = desc;
+                        const QRegularExpressionMatch cm = codecRe.match(desc);
+                        if (cm.hasMatch()) {
+                            label = cm.captured(1).trimmed();
+                        }
+                        QVariantMap entry;
+                        entry.insert(QStringLiteral("profile"), prof);
+                        entry.insert(QStringLiteral("label"), label);
+                        codecs.append(entry);
+                    }
+                }
+            }
+        }
+        m_a2dpCodecs = codecs;
+        m_a2dpActiveCodec = activeProfile;
+        Q_EMIT audioChanged();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("pactl"), {QStringLiteral("list"), QStringLiteral("cards")});
+}
+
+void KcmU880Tools::setA2dpCodec(const QString &mac, const QString &profile)
+{
+    const QString cleanMac = mac.trimmed();
+    const QString cleanProf = profile.trimmed();
+    if (cleanMac.isEmpty() || cleanProf.isEmpty() || m_a2dpBusy) {
+        return;
+    }
+
+    QString cardName = QStringLiteral("bluez_card.") + cleanMac;
+    cardName.replace(QLatin1Char(':'), QLatin1Char('_'));
+
+    m_a2dpBusy = true;
+    m_a2dpError.clear();
+    Q_EMIT a2dpBusyChanged();
+    Q_EMIT a2dpErrorChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc, cleanMac](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_a2dpBusy = false;
+        if (exitCode != 0) {
+            m_a2dpError = out.isEmpty() ? QStringLiteral("Failed to switch Bluetooth codec.") : out;
+            Q_EMIT a2dpErrorChanged();
+        }
+        Q_EMIT a2dpBusyChanged();
+        refreshA2dpCodecs(cleanMac);
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("pactl"), {QStringLiteral("set-card-profile"), cardName, cleanProf});
 }
 
 void KcmU880Tools::setAuracast(bool enable, const QString &name, const QString &preset, const QString &code)
@@ -907,6 +1086,956 @@ void KcmU880Tools::runNpuBench(const QString &modelPath)
         proc->deleteLater();
     });
     proc->start(QStringLiteral("/usr/local/bin/u880-llm"), {QStringLiteral("bench")});
+}
+
+void KcmU880Tools::buildLlamaCpp()
+{
+    if (m_npuActionBusy || m_llmServerBusy) {
+        return;
+    }
+    m_npuActionBusy = true;
+    m_npuActionLabel = QStringLiteral("Cloning & compiling llama.cpp (may take several minutes)…");
+    m_npuError.clear();
+    m_npuResultText.clear();
+    Q_EMIT npuActionBusyChanged();
+    Q_EMIT npuErrorChanged();
+    Q_EMIT npuResultChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_npuActionBusy = false;
+        m_npuActionLabel.clear();
+        if (exitCode != 0) {
+            const QStringList lines = out.split(QLatin1Char('\n'));
+            m_npuError = lines.isEmpty() ? QStringLiteral("llama.cpp build failed.")
+                                         : lines.mid(qMax(0, lines.size() - 6)).join(QLatin1Char('\n'));
+        } else {
+            m_npuResultText = QStringLiteral("llama.cpp compiled & installed to /opt/llama-hexagon.");
+            m_npuError.clear();
+        }
+        Q_EMIT npuActionBusyChanged();
+        Q_EMIT npuErrorChanged();
+        Q_EMIT npuResultChanged();
+        refreshNpu();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-llm-setup"), {QStringLiteral("build-llama")});
+}
+
+void KcmU880Tools::downloadGemma4(const QString &modelsDir)
+{
+    if (m_npuActionBusy) {
+        return;
+    }
+    const QString targetDir = expandTildePath(modelsDir.isEmpty() ? m_llmModelsDir : modelsDir);
+    m_npuActionBusy = true;
+    m_npuActionLabel = QStringLiteral("Downloading Gemma 4 E2B Q4_0 (~3.1 GiB)…");
+    m_npuError.clear();
+    m_npuResultText.clear();
+    Q_EMIT npuActionBusyChanged();
+    Q_EMIT npuErrorChanged();
+    Q_EMIT npuResultChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (!m_llmHfToken.isEmpty()) {
+        env.insert(QStringLiteral("HF_TOKEN"), m_llmHfToken);
+    }
+    proc->setProcessEnvironment(env);
+    connect(proc, &QProcess::finished, this, [this, proc, targetDir](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_npuActionBusy = false;
+        m_npuActionLabel.clear();
+        if (exitCode != 0) {
+            const QStringList lines = out.split(QLatin1Char('\n'));
+            m_npuError = lines.isEmpty() ? QStringLiteral("Model download failed.")
+                                         : lines.mid(qMax(0, lines.size() - 4)).join(QLatin1Char('\n'));
+        } else {
+            m_npuResultText = QStringLiteral("Downloaded gemma-4-E2B_q4_0-it.gguf to %1").arg(targetDir);
+            m_npuError.clear();
+        }
+        Q_EMIT npuActionBusyChanged();
+        Q_EMIT npuErrorChanged();
+        Q_EMIT npuResultChanged();
+        scanModelsDir(targetDir);
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-llm-setup"),
+                {QStringLiteral("download-gemma4"), targetDir});
+}
+
+QString KcmU880Tools::dspPresetsDir() const
+{
+    const QString dataHome = qEnvironmentVariable(
+        "XDG_DATA_HOME",
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
+    return dataHome + QStringLiteral("/u880-dsp/presets");
+}
+
+void KcmU880Tools::openDspPresetsDir()
+{
+    const QString dir = dspPresetsDir();
+    QDir().mkpath(dir);
+    QProcess::startDetached(QStringLiteral("xdg-open"), {dir});
+}
+
+void KcmU880Tools::refreshDsp()
+{
+    QProcess statusProc;
+    statusProc.start(QStringLiteral("/usr/local/bin/u880-sound-mode"), {QStringLiteral("status")});
+    if (statusProc.waitForFinished(3000) && statusProc.exitCode() == 0) {
+        const QString out = QString::fromUtf8(statusProc.readAllStandardOutput());
+        QStringList presets;
+        QString active = QStringLiteral("Off");
+        for (const QString &line : out.split(QLatin1Char('\n'))) {
+            if (line.startsWith(QLatin1String("active="))) {
+                active = line.mid(7).trimmed();
+                if (active.isEmpty()) {
+                    active = QStringLiteral("Off");
+                }
+            } else if (line.startsWith(QLatin1String("preset="))) {
+                const QString p = line.mid(7).trimmed();
+                if (!p.isEmpty()) {
+                    presets.append(p);
+                }
+            }
+        }
+        if (!presets.isEmpty()) {
+            m_dspPresets = presets;
+        }
+        m_dspActivePreset = active;
+    }
+
+    QProcess dumpProc;
+    dumpProc.start(QStringLiteral("/usr/local/bin/u880-sound-mode"), {QStringLiteral("dump")});
+    if (dumpProc.waitForFinished(3000) && dumpProc.exitCode() == 0) {
+        const QJsonDocument doc = QJsonDocument::fromJson(dumpProc.readAllStandardOutput());
+        if (doc.isObject()) {
+            m_dspConfig = doc.object().toVariantMap();
+        }
+    }
+
+    Q_EMIT dspChanged();
+}
+
+void KcmU880Tools::setDspPreset(const QString &preset)
+{
+    if (m_dspBusy) {
+        return;
+    }
+    m_dspBusy = true;
+    m_dspError.clear();
+    Q_EMIT dspBusyChanged();
+    Q_EMIT dspErrorChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_dspBusy = false;
+        if (exitCode != 0) {
+            m_dspError = out.isEmpty() ? QStringLiteral("Failed to apply sound preset.") : out;
+            Q_EMIT dspErrorChanged();
+        }
+        Q_EMIT dspBusyChanged();
+        refreshDsp();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-sound-mode"), {QStringLiteral("set"), preset});
+}
+
+void KcmU880Tools::applyDspConfig(const QVariantMap &cfg)
+{
+    const QByteArray payload = QJsonDocument(QJsonObject::fromVariantMap(cfg)).toJson(QJsonDocument::Compact);
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc, cfg](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        if (exitCode != 0) {
+            m_dspError = out.isEmpty() ? QStringLiteral("Failed to apply DSP settings.") : out;
+            Q_EMIT dspErrorChanged();
+        } else {
+            m_dspError.clear();
+            m_dspConfig = cfg;
+            m_dspActivePreset = QStringLiteral("Custom");
+            Q_EMIT dspErrorChanged();
+            Q_EMIT dspChanged();
+        }
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-sound-mode"),
+                {QStringLiteral("apply-json"), QString::fromUtf8(payload)});
+}
+
+void KcmU880Tools::saveDspPreset(const QString &name, const QVariantMap &cfg)
+{
+    const QString clean = name.trimmed();
+    if (clean.isEmpty()) {
+        m_dspError = QStringLiteral("Enter a preset name first.");
+        Q_EMIT dspErrorChanged();
+        return;
+    }
+    const QByteArray payload = QJsonDocument(QJsonObject::fromVariantMap(cfg)).toJson(QJsonDocument::Compact);
+    m_dspBusy = true;
+    m_dspError.clear();
+    Q_EMIT dspBusyChanged();
+    Q_EMIT dspErrorChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_dspBusy = false;
+        if (exitCode != 0) {
+            m_dspError = out.isEmpty() ? QStringLiteral("Failed to save preset.") : out;
+            Q_EMIT dspErrorChanged();
+        }
+        Q_EMIT dspBusyChanged();
+        refreshDsp();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-sound-mode"),
+                {QStringLiteral("save"), clean, QString::fromUtf8(payload)});
+}
+
+void KcmU880Tools::deleteDspPreset(const QString &name)
+{
+    const QString clean = name.trimmed();
+    if (clean.isEmpty() || clean == QLatin1String("Off") || clean == QLatin1String("Custom")) {
+        return;
+    }
+    m_dspBusy = true;
+    m_dspError.clear();
+    Q_EMIT dspBusyChanged();
+    Q_EMIT dspErrorChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        m_dspBusy = false;
+        if (exitCode != 0) {
+            m_dspError = out.isEmpty() ? QStringLiteral("Failed to delete preset.") : out;
+            Q_EMIT dspErrorChanged();
+        }
+        Q_EMIT dspBusyChanged();
+        refreshDsp();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-sound-mode"), {QStringLiteral("delete"), clean});
+}
+
+// --- Plug-In Automation & Auto Charge Bypass ---
+
+void KcmU880Tools::refreshPlugConfig()
+{
+    QVariantMap cfg;
+    cfg.insert(QStringLiteral("enabled"), false);
+    cfg.insert(QStringLiteral("auto_bypass"), false);
+    cfg.insert(QStringLiteral("caffeine"), false);
+    cfg.insert(QStringLiteral("refresh_rate"), QString());
+    cfg.insert(QStringLiteral("perf_mode"), QString());
+    cfg.insert(QStringLiteral("sound_mode"), QString());
+    cfg.insert(QStringLiteral("on_plug_cmd"), QString());
+    cfg.insert(QStringLiteral("on_unplug_cmd"), QString());
+
+    QFile file(plugConfigFilePath());
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        if (doc.isObject()) {
+            const QVariantMap parsed = doc.object().toVariantMap();
+            for (auto it = parsed.constBegin(); it != parsed.constEnd(); ++it) {
+                cfg.insert(it.key(), it.value());
+            }
+        }
+    }
+    m_plugConfig = cfg;
+    Q_EMIT plugConfigChanged();
+}
+
+void KcmU880Tools::savePlugConfig(const QVariantMap &cfg)
+{
+    const QString path = plugConfigFilePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        m_plugError = QStringLiteral("Cannot write %1").arg(path);
+        Q_EMIT plugErrorChanged();
+        return;
+    }
+    file.write(QJsonDocument(QJsonObject::fromVariantMap(cfg)).toJson(QJsonDocument::Indented));
+    file.close();
+
+    m_plugConfig = cfg;
+    m_plugError.clear();
+    Q_EMIT plugConfigChanged();
+    Q_EMIT plugErrorChanged();
+
+    const bool enabled = cfg.value(QStringLiteral("enabled")).toBool();
+    QProcess::startDetached(QStringLiteral("systemctl"),
+                            {QStringLiteral("--user"),
+                             enabled ? QStringLiteral("enable") : QStringLiteral("disable"),
+                             QStringLiteral("--now"),
+                             QStringLiteral("u880-plug-watch.service")});
+}
+
+// --- Performance & Thermals ---
+
+void KcmU880Tools::refreshPerf()
+{
+    QProcess perfProc;
+    perfProc.start(QStringLiteral("/usr/local/bin/u880-perf-mode"), {QStringLiteral("get")});
+    if (perfProc.waitForFinished(2000) && perfProc.exitCode() == 0) {
+        const QString p = QString::fromUtf8(perfProc.readAllStandardOutput()).trimmed();
+        if (!p.isEmpty()) {
+            m_perfMode = p;
+        }
+    }
+
+    // Hottest SoC thermal zone + battery temp
+    double maxSocC = 0.0;
+    QDir tzDir(QStringLiteral("/sys/class/thermal"));
+    for (const QString &name : tzDir.entryList({QStringLiteral("thermal_zone*")}, QDir::Dirs)) {
+        const QString base = tzDir.absoluteFilePath(name);
+        const QString type = readSysfsText(base + QStringLiteral("/type"));
+        if (type.startsWith(QLatin1String("cpu-")) || type.startsWith(QLatin1String("gpuss-")) ||
+            type.startsWith(QLatin1String("nspss-"))) {
+            const double c = readSysfsInt(base + QStringLiteral("/temp"), 0) / 1000.0;
+            if (c > maxSocC && c < 150.0) {
+                maxSocC = c;
+            }
+        }
+    }
+    const double battC = readSysfsInt(QStringLiteral("/sys/class/power_supply/qcom-battmgr-bat/temp"), 0) / 10.0;
+    m_thermalText = QStringLiteral("SoC max %1 °C · Battery %2 °C")
+                        .arg(QString::number(maxSocC, 'f', 1), QString::number(battC, 'f', 1));
+
+    const QString gpuLine = readSysfsText(QStringLiteral("/run/u880-gpu.txt"));
+    m_gpuText = gpuLine.isEmpty() ? QStringLiteral("Unavailable") : gpuLine;
+
+    const QString zramStat = readSysfsText(QStringLiteral("/sys/block/zram0/mm_stat"));
+    const QStringList cols = zramStat.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    const qint64 diskBytes = readSysfsText(QStringLiteral("/sys/block/zram0/disksize")).toLongLong();
+    if (diskBytes > 0) {
+        const int gb = qMax(1, static_cast<int>(qRound(diskBytes / (1024.0 * 1024.0 * 1024.0))));
+        m_zramSize = QStringLiteral("%1G").arg(gb);
+    } else {
+        const QString conf = readSysfsText(QStringLiteral("/etc/u880-zram.conf"));
+        for (const QString &line : conf.split(QLatin1Char('\n'))) {
+            if (line.trimmed().startsWith(QLatin1String("ZRAM_SIZE="))) {
+                m_zramSize = line.trimmed().mid(10).trimmed();
+            }
+        }
+    }
+    if (cols.size() >= 2) {
+        const double origMiB = cols.at(0).toDouble() / (1024.0 * 1024.0);
+        const double compMiB = cols.at(1).toDouble() / (1024.0 * 1024.0);
+        const double ratio = (compMiB > 0.1) ? (origMiB / compMiB) : 0.0;
+        m_zramText = QStringLiteral("%1 total · %2 MiB in %3 MiB RAM (%4× zstd)")
+                         .arg(m_zramSize,
+                              QString::number(origMiB, 'f', 0),
+                              QString::number(compMiB, 'f', 0),
+                              QString::number(ratio, 'f', 1));
+    } else {
+        m_zramText = QStringLiteral("Inactive");
+    }
+
+    Q_EMIT perfChanged();
+}
+
+void KcmU880Tools::setZramSize(const QString &size)
+{
+    const QString clean = size.trimmed();
+    static const QStringList allowed = {
+        QStringLiteral("2G"), QStringLiteral("4G"), QStringLiteral("6G"),
+        QStringLiteral("8G"), QStringLiteral("10G"), QStringLiteral("12G")
+    };
+    if (!allowed.contains(clean)) {
+        return;
+    }
+    QFile f(QStringLiteral("/etc/u880-zram.conf"));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        f.write("# U880 ZRAM swap size configuration (managed by U880 Tools)\nZRAM_SIZE=");
+        f.write(clean.toUtf8());
+        f.write("\n");
+        f.close();
+    }
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshPerf();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"), {QStringLiteral("restart"), QStringLiteral("u880-zram.service")});
+}
+
+void KcmU880Tools::setPerfMode(const QString &mode)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshPerf();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-perf-mode"), {QStringLiteral("set"), mode});
+}
+
+// --- Display & Sensors ---
+
+void KcmU880Tools::refreshDisplaySensors()
+{
+    QProcess hzProc;
+    hzProc.start(QStringLiteral("/usr/local/bin/u880-refresh-rate"), {QStringLiteral("get")});
+    if (hzProc.waitForFinished(2000) && hzProc.exitCode() == 0) {
+        bool ok = false;
+        const int hz = QString::fromUtf8(hzProc.readAllStandardOutput()).trimmed().toInt(&ok);
+        if (ok && hz > 0) {
+            m_refreshRate = hz;
+        }
+    }
+
+    auto isUnitActive = [](const QString &unit, bool user) -> bool {
+        QProcess p;
+        QStringList args;
+        if (user) {
+            args << QStringLiteral("--user");
+        }
+        args << QStringLiteral("is-active") << QStringLiteral("--quiet") << unit;
+        p.start(QStringLiteral("systemctl"), args);
+        return p.waitForFinished(1500) && p.exitCode() == 0;
+    };
+
+    m_autoBrightnessOn = isUnitActive(QStringLiteral("u880-autobrightness.service"), true);
+    m_oskAutoHideOn = isUnitActive(QStringLiteral("u880-osk-auto.service"), true);
+    m_hallLidOn = isUnitActive(QStringLiteral("u880-hall-lid.service"), false);
+    m_gyroServerOn = isUnitActive(QStringLiteral("u880-gyro.service"), false);
+    m_speakerRotateOn = isUnitActive(QStringLiteral("u880-speaker-rotate.service"), true);
+
+    QProcess oskProc;
+    oskProc.start(QStringLiteral("/usr/local/bin/u880-osk-auto"), {QStringLiteral("status")});
+    if (oskProc.waitForFinished(1500) && oskProc.exitCode() == 0) {
+        const QString out = QString::fromUtf8(oskProc.readAllStandardOutput());
+        for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            if (line.startsWith(QLatin1String("keyboards="))) {
+                m_oskKeyboardText = line.mid(10).trimmed();
+            }
+        }
+    }
+
+    QProcess luxProc;
+    luxProc.start(QStringLiteral("busctl"),
+                  {QStringLiteral("get-property"),
+                   QStringLiteral("net.hadess.SensorProxy"),
+                   QStringLiteral("/net/hadess/SensorProxy"),
+                   QStringLiteral("net.hadess.SensorProxy"),
+                   QStringLiteral("LightLevel")});
+    if (luxProc.waitForFinished(1500) && luxProc.exitCode() == 0) {
+        const QString out = QString::fromUtf8(luxProc.readAllStandardOutput()).trimmed();
+        const QStringList parts = out.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (parts.size() >= 2) {
+            m_luxText = QStringLiteral("%1 lux").arg(QString::number(parts.at(1).toDouble(), 'f', 1));
+        }
+    }
+
+    QProcess oriProc;
+    oriProc.start(QStringLiteral("busctl"),
+                  {QStringLiteral("get-property"),
+                   QStringLiteral("net.hadess.SensorProxy"),
+                   QStringLiteral("/net/hadess/SensorProxy"),
+                   QStringLiteral("net.hadess.SensorProxy"),
+                   QStringLiteral("AccelerometerOrientation")});
+    if (oriProc.waitForFinished(1500) && oriProc.exitCode() == 0) {
+        QString out = QString::fromUtf8(oriProc.readAllStandardOutput()).trimmed();
+        if (out.startsWith(QLatin1String("s \"")) && out.endsWith(QLatin1Char('"'))) {
+            out = out.mid(3, out.size() - 4);
+        }
+        m_orientationText = out;
+    }
+
+    m_hallLidState = m_hallLidOn ? QStringLiteral("Active (monitoring ROHM bu52053nvx)")
+                                 : QStringLiteral("Disabled");
+
+    // Speaker L/R channel map from PipeWire
+    QProcess spkProc;
+    spkProc.start(QStringLiteral("pw-dump"), {QStringLiteral("Node")});
+    if (spkProc.waitForFinished(2000) && spkProc.exitCode() == 0) {
+        const QJsonDocument doc = QJsonDocument::fromJson(spkProc.readAllStandardOutput());
+        if (doc.isArray()) {
+            const QVariantList arr = doc.toVariant().toList();
+            for (const QVariant &v : arr) {
+                const QVariantMap info = v.toMap().value(QStringLiteral("info")).toMap();
+                const QVariantMap props = info.value(QStringLiteral("props")).toMap();
+                if (props.value(QStringLiteral("node.name")).toString() ==
+                    QLatin1String("alsa_output.platform-sound.HiFi__Speaker__sink")) {
+                    const QVariantList propsList = info.value(QStringLiteral("params")).toMap()
+                                                       .value(QStringLiteral("Props")).toList();
+                    for (const QVariant &p : propsList) {
+                        const QVariantList cmap = p.toMap().value(QStringLiteral("channelMap")).toList();
+                        if (cmap.size() >= 2) {
+                            m_speakerMapText = QStringLiteral("[%1, %2]")
+                                                   .arg(cmap.at(0).toString(), cmap.at(1).toString());
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    Q_EMIT displayChanged();
+    Q_EMIT sensorsChanged();
+    Q_EMIT audioChanged();
+}
+
+void KcmU880Tools::setRefreshRate(int hz)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshDisplaySensors();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-refresh-rate"), {QStringLiteral("set"), QString::number(hz)});
+}
+
+void KcmU880Tools::setAutoBrightness(bool enable)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshDisplaySensors();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"),
+                 enable ? QStringLiteral("enable") : QStringLiteral("disable"),
+                 QStringLiteral("--now"),
+                 QStringLiteral("u880-autobrightness.service")});
+}
+
+void KcmU880Tools::setOskAutoHide(bool enable)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshDisplaySensors();
+        refreshServices();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"),
+                 enable ? QStringLiteral("enable") : QStringLiteral("disable"),
+                 QStringLiteral("--now"),
+                 QStringLiteral("u880-osk-auto.service")});
+}
+
+void KcmU880Tools::setHallLid(bool enable)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshDisplaySensors();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {enable ? QStringLiteral("start") : QStringLiteral("stop"),
+                 QStringLiteral("u880-hall-lid.service")});
+}
+
+void KcmU880Tools::setGyroServer(bool enable)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshDisplaySensors();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {enable ? QStringLiteral("start") : QStringLiteral("stop"),
+                 QStringLiteral("u880-gyro.service")});
+}
+
+void KcmU880Tools::restartSensorStack()
+{
+    if (m_sensorActionBusy) {
+        return;
+    }
+    m_sensorActionBusy = true;
+    m_sensorStatusText = QStringLiteral("Restarting ADSP sensors & iio-sensor-proxy…");
+    Q_EMIT sensorActionBusyChanged();
+    Q_EMIT sensorsChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        m_sensorActionBusy = false;
+        m_sensorStatusText = (exitCode == 0)
+            ? QStringLiteral("Sensor stack restarted cleanly.")
+            : QStringLiteral("Restart failed: %1").arg(QString::fromUtf8(proc->readAllStandardOutput()).trimmed());
+        Q_EMIT sensorActionBusyChanged();
+        refreshDisplaySensors();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("restart"),
+                 QStringLiteral("hexagonrpcd-adsp-sensorspd.service"),
+                 QStringLiteral("iio-sensor-proxy.service")});
+}
+
+void KcmU880Tools::setSpeakerRotate(bool enable)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshDisplaySensors();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"),
+                 enable ? QStringLiteral("enable") : QStringLiteral("disable"),
+                 QStringLiteral("--now"),
+                 QStringLiteral("u880-speaker-rotate.service")});
+}
+
+// --- Hardware: Flashlight, Haptics, USB-C, Remoteprocs, System ---
+
+void KcmU880Tools::refreshHardware()
+{
+    m_flashBrightness = readSysfsInt(QStringLiteral("/sys/class/leds/white:flash/brightness"), 0);
+    const QString stateDir = qEnvironmentVariable(
+        "XDG_STATE_HOME", QDir::homePath() + QStringLiteral("/.local/state"));
+    const int saved = readSysfsInt(stateDir + QStringLiteral("/u880-flash-brightness"), 128);
+    m_flashSavedBrightness = qBound(1, saved, m_flashMaxBrightness);
+
+    QProcess fbProc;
+    fbProc.start(QStringLiteral("gsettings"),
+                 {QStringLiteral("get"), QStringLiteral("org.sigxcpu.feedbackd"), QStringLiteral("profile")});
+    if (fbProc.waitForFinished(1500) && fbProc.exitCode() == 0) {
+        QString prof = QString::fromUtf8(fbProc.readAllStandardOutput()).trimmed();
+        prof.remove(QLatin1Char('\''));
+        if (!prof.isEmpty()) {
+            m_hapticProfile = prof;
+        }
+    }
+
+    const QString dataRole = readSysfsText(QStringLiteral("/sys/class/typec/port0/data_role"), QStringLiteral("unknown"));
+    const QString pwrRole = readSysfsText(QStringLiteral("/sys/class/typec/port0/power_role"), QStringLiteral("unknown"));
+    m_usbcRoleText = QStringLiteral("Data: %1 · Power: %2").arg(dataRole, pwrRole);
+
+    const QString dpStat = readSysfsText(QStringLiteral("/sys/class/drm/card1-DP-1/status"), QStringLiteral("unknown"));
+    m_dpStatusText = dpStat;
+
+    QStringList rprocs;
+    for (int i = 0; i < 4; ++i) {
+        const QString base = QStringLiteral("/sys/class/remoteproc/remoteproc%1").arg(i);
+        const QString name = readSysfsText(base + QStringLiteral("/name"));
+        const QString st = readSysfsText(base + QStringLiteral("/state"));
+        if (!name.isEmpty()) {
+            rprocs.append(QStringLiteral("%1: %2").arg(name.toUpper(), st));
+        }
+    }
+    m_remoteprocText = rprocs.isEmpty() ? QStringLiteral("Unavailable") : rprocs.join(QStringLiteral(" · "));
+
+    QProcess bootProc;
+    bootProc.start(QStringLiteral("systemctl"), {QStringLiteral("is-active"), QStringLiteral("u880-boot-success.service")});
+    const bool bootOk = bootProc.waitForFinished(1000);
+    Q_UNUSED(bootOk);
+    const QString bootState = QString::fromUtf8(bootProc.readAllStandardOutput()).trimmed();
+    m_systemInfoText = QStringLiteral("Linux %1 · Slot B (%2)")
+                           .arg(QSysInfo::kernelVersion(),
+                                bootState.isEmpty() ? QStringLiteral("active") : bootState);
+
+    Q_EMIT hardwareChanged();
+}
+
+void KcmU880Tools::setFlashBrightness(int val)
+{
+    const int clamped = qBound(0, val, m_flashMaxBrightness);
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc, clamped](int exitCode, QProcess::ExitStatus) {
+        if (exitCode == 0) {
+            m_flashBrightness = clamped;
+            if (clamped > 0) {
+                m_flashSavedBrightness = clamped;
+            }
+            m_hardwareStatusText.clear();
+        } else {
+            m_hardwareStatusText = QStringLiteral("Failed to set flashlight brightness.");
+        }
+        Q_EMIT hardwareChanged();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-flashlight"),
+                {QStringLiteral("set"), QString::number(clamped)});
+}
+
+void KcmU880Tools::toggleFlash(bool enable)
+{
+    setFlashBrightness(enable ? m_flashSavedBrightness : 0);
+}
+
+void KcmU880Tools::setHapticProfile(const QString &profile)
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int, QProcess::ExitStatus) {
+        refreshHardware();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("gsettings"),
+                {QStringLiteral("set"), QStringLiteral("org.sigxcpu.feedbackd"), QStringLiteral("profile"), profile});
+}
+
+void KcmU880Tools::testRumble()
+{
+    if (m_hapticProfile == QLatin1String("silent")) {
+        m_hardwareStatusText = QStringLiteral("Haptic profile is Silent — vibration skipped.");
+        Q_EMIT hardwareChanged();
+        return;
+    }
+    m_hardwareStatusText.clear();
+    Q_EMIT hardwareChanged();
+    if (m_hapticProfile == QLatin1String("quiet")) {
+        QProcess::startDetached(QStringLiteral("/usr/local/bin/u880-rumble"),
+                                {QStringLiteral("22000"), QStringLiteral("180")});
+    } else {
+        QProcess::startDetached(QStringLiteral("/usr/local/bin/u880-rumble"),
+                                {QStringLiteral("65535"), QStringLiteral("450")});
+    }
+}
+
+void KcmU880Tools::retrainUsbC()
+{
+    m_hardwareStatusText = QStringLiteral("Retraining USB-C SuperSpeed link…");
+    Q_EMIT hardwareChanged();
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        m_hardwareStatusText = (exitCode == 0)
+            ? QStringLiteral("USB-C retrain completed.")
+            : QStringLiteral("USB-C retrain failed: %1").arg(QString::fromUtf8(proc->readAllStandardOutput()).trimmed());
+        refreshHardware();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"), {QStringLiteral("start"), QStringLiteral("u880-usb-ss-retrain.service")});
+}
+
+// --- Services: Droidloom + Managed Services ---
+
+void KcmU880Tools::refreshServices()
+{
+    auto checkUnit = [](const QString &unit, bool isUser) -> QString {
+        QProcess p;
+        QStringList args;
+        if (isUser) {
+            args << QStringLiteral("--user");
+        }
+        args << QStringLiteral("is-active") << unit;
+        p.start(QStringLiteral("systemctl"), args);
+        if (p.waitForFinished(1500)) {
+            return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+        }
+        return QStringLiteral("unknown");
+    };
+
+    const QString dlState = checkUnit(QStringLiteral("droidloom.service"), true);
+    const QString dldState = checkUnit(QStringLiteral("droidloomd.service"), false);
+    m_droidloomOn = (dlState == QLatin1String("active"));
+    const bool proxyReady = QFile::exists(QStringLiteral("/usr/local/bin/waydroid")) &&
+                            QFile::exists(QStringLiteral("/var/lib/waydroid/waydroid.cfg"));
+    m_droidloomStatusText = QStringLiteral("Session: %1 · Daemon: %2 · Waydroid Tile Proxy: %3")
+                                .arg(dlState, dldState, proxyReady ? QStringLiteral("Active") : QStringLiteral("Missing"));
+
+    const bool repoEnabled = QFile::exists(QStringLiteral("/etc/pacman.d/droidloom.conf"));
+    const bool dlInstalled = QFile::exists(QStringLiteral("/usr/bin/droidloomctl"));
+    m_droidloomInstallText = QStringLiteral("Repo (/etc/pacman.d/droidloom.conf): %1 · Packages: %2\n\n"
+                                            "1. Create /etc/pacman.d/droidloom.conf:\n"
+                                            "   [droidloom]\n"
+                                            "   SigLevel = Never\n"
+                                            "   Server = https://denialwm.github.io/droidloom/aarch64\n"
+                                            "   CacheServer = https://github.com/denialwm/droidloom/releases/download/packages\n"
+                                            "2. Add 'Include = /etc/pacman.d/droidloom.conf' to /etc/pacman.conf\n"
+                                            "3. Run: sudo pacman -Sy droidloom-runtime droidloom-base droidloom-image droidloom-gapps\n"
+                                            "4. Enable: systemctl --user enable --now droidloom.service")
+                                 .arg(repoEnabled ? QStringLiteral("Enabled") : QStringLiteral("Not configured"),
+                                      dlInstalled ? QStringLiteral("Installed") : QStringLiteral("Not installed"));
+
+    struct SvcDef {
+        const char *title;
+        const char *desc;
+        const char *unit;
+        bool isUser;
+    };
+    const SvcDef defs[] = {
+        {"Hexagon NPU (llama-server)", "Local Gemma 4 AI server on HTP0", "u880-llm-server.service", true},
+        {"Droidloom Android Runtime", "Android apps & Waydroid Quick Tile backend", "droidloom.service", true},
+        {"Plug-In Automation Watcher", "Auto Charge Bypass & plug-in rules", "u880-plug-watch.service", true},
+        {"ALS Auto-Brightness", "Ambient light screen dimming", "u880-autobrightness.service", true},
+        {"Auto-Hide On-Screen Keyboard", "Disable OSK when USB/BT keyboard is connected", "u880-osk-auto.service", true},
+        {"Speaker Auto-Rotation", "Swap L/R channels on screen rotate", "u880-speaker-rotate.service", true},
+        {"6-Axis DSU Gyro Server", "Motion server on 127.0.0.1:26760", "u880-gyro.service", false},
+        {"Smart Cover Hall Lid", "Magnetic cover sleep switch", "u880-hall-lid.service", false},
+    };
+
+    QVariantList list;
+    for (const auto &d : defs) {
+        const QString st = checkUnit(QString::fromLatin1(d.unit), d.isUser);
+        QVariantMap m;
+        m.insert(QStringLiteral("title"), QString::fromLatin1(d.title));
+        m.insert(QStringLiteral("desc"), QString::fromLatin1(d.desc));
+        m.insert(QStringLiteral("unit"), QString::fromLatin1(d.unit));
+        m.insert(QStringLiteral("isUser"), d.isUser);
+        m.insert(QStringLiteral("active"), st == QLatin1String("active"));
+        m.insert(QStringLiteral("state"), st);
+        list.append(m);
+    }
+    m_managedServices = list;
+    Q_EMIT servicesChanged();
+}
+
+void KcmU880Tools::setDroidloom(bool enable)
+{
+    if (m_droidloomBusy) {
+        return;
+    }
+    m_droidloomBusy = true;
+    m_servicesError.clear();
+    Q_EMIT servicesBusyChanged();
+    Q_EMIT servicesErrorChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        m_droidloomBusy = false;
+        if (exitCode != 0) {
+            m_servicesError = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+            Q_EMIT servicesErrorChanged();
+        }
+        Q_EMIT servicesBusyChanged();
+        refreshServices();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"),
+                 enable ? QStringLiteral("start") : QStringLiteral("stop"),
+                 QStringLiteral("droidloom.service")});
+}
+
+void KcmU880Tools::restartDroidloom()
+{
+    if (m_droidloomBusy) {
+        return;
+    }
+    m_droidloomBusy = true;
+    m_servicesError.clear();
+    Q_EMIT servicesBusyChanged();
+    Q_EMIT servicesErrorChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        m_droidloomBusy = false;
+        if (exitCode != 0) {
+            m_servicesError = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+            Q_EMIT servicesErrorChanged();
+        }
+        Q_EMIT servicesBusyChanged();
+        refreshServices();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("systemctl"),
+                {QStringLiteral("--user"), QStringLiteral("restart"), QStringLiteral("droidloom.service")});
+}
+
+void KcmU880Tools::toggleManagedService(const QString &unit, bool isUser, bool enable)
+{
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        if (exitCode != 0) {
+            m_servicesError = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+            Q_EMIT servicesErrorChanged();
+        }
+        refreshServices();
+        refreshDisplaySensors();
+        refreshNpu();
+        proc->deleteLater();
+    });
+    QStringList args;
+    if (isUser) {
+        args << QStringLiteral("--user");
+    }
+    args << (enable ? QStringLiteral("start") : QStringLiteral("stop")) << unit;
+    proc->start(QStringLiteral("systemctl"), args);
+}
+
+void KcmU880Tools::copyDroidloomInstallCmd()
+{
+    const QString cmd = QStringLiteral(
+        "sudo tee /etc/pacman.d/droidloom.conf <<'EOF'\n"
+        "[droidloom]\n"
+        "SigLevel = Never\n"
+        "Server = https://denialwm.github.io/droidloom/aarch64\n"
+        "CacheServer = https://github.com/denialwm/droidloom/releases/download/packages\n"
+        "EOF\n"
+        "grep -q 'droidloom.conf' /etc/pacman.conf || echo 'Include = /etc/pacman.d/droidloom.conf' | sudo tee -a /etc/pacman.conf\n"
+        "sudo pacman -Sy droidloom-runtime droidloom-base droidloom-image droidloom-gapps\n"
+        "systemctl --user enable --now droidloom.service\n");
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, proc, &QProcess::deleteLater);
+    proc->start(QStringLiteral("wl-copy"), {});
+    proc->write(cmd.toUtf8());
+    proc->closeWriteChannel();
+}
+
+void KcmU880Tools::refreshCompat()
+{
+    auto *proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        if (exitCode == 0) {
+            QVariantMap map;
+            const QString out = QString::fromUtf8(proc->readAllStandardOutput());
+            for (const QString &line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                const int eq = line.indexOf(QLatin1Char('='));
+                if (eq > 0) {
+                    map.insert(line.left(eq).trimmed(), line.mid(eq + 1).trimmed());
+                }
+            }
+            m_compatStatus = map;
+            Q_EMIT compatChanged();
+        }
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-compat-setup"), {QStringLiteral("status")});
+}
+
+void KcmU880Tools::runCompatAction(const QString &action, const QString &label)
+{
+    if (m_compatBusy) {
+        return;
+    }
+    m_compatBusy = true;
+    m_compatActionLabel = label;
+    m_compatError.clear();
+    m_compatResultText.clear();
+    Q_EMIT compatBusyChanged();
+    Q_EMIT compatErrorChanged();
+    Q_EMIT compatResultChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QString tail = lines.isEmpty() ? QString() : lines.mid(qMax(0, lines.size() - 3)).join(QLatin1Char('\n'));
+        m_compatBusy = false;
+        m_compatActionLabel.clear();
+        if (exitCode != 0) {
+            m_compatError = tail.isEmpty() ? QStringLiteral("Action failed.") : tail;
+        } else {
+            m_compatResultText = tail.isEmpty() ? QStringLiteral("Completed.") : tail;
+        }
+        Q_EMIT compatBusyChanged();
+        Q_EMIT compatErrorChanged();
+        Q_EMIT compatResultChanged();
+        refreshCompat();
+        proc->deleteLater();
+    });
+    proc->start(QStringLiteral("/usr/local/bin/u880-compat-setup"), {action});
 }
 
 K_PLUGIN_CLASS_WITH_JSON(KcmU880Tools, "kcm_u880tools.json")

@@ -139,8 +139,43 @@
 /etc/systemd/system/u880-usb-gadget-recover.service
 /home/USER/.config/MangoHud/MangoHud.conf
 /etc/pipewire/pipewire.conf.d/50-u880-speaker-eq.conf
+/etc/pipewire/pipewire.conf.d/60-u880-dsp.conf
 /etc/wireplumber/wireplumber.conf.d/52-u880-audio-defaults.conf
+/etc/systemd/user/u880-dsp-init.service
+/usr/local/bin/u880-sound-mode
+/usr/local/bin/u880-tools
+/usr/share/applications/u880-tools.desktop
+/usr/share/u880/dsp-presets/Bass Boost.json
+/usr/share/u880/dsp-presets/Bass Boosted (JackHack96).json
+/usr/share/u880/dsp-presets/Boosted.json
+/usr/share/u880/dsp-presets/CREDITS.md
+/usr/share/u880/dsp-presets/Cinema.json
+/usr/share/u880/dsp-presets/Dolby Atmos (JackHack96).json
+/usr/share/u880/dsp-presets/Gaming.json
+/usr/share/u880/dsp-presets/Loudness Equalizer (Digitalone1).json
+/usr/share/u880/dsp-presets/Perfect EQ.json
+/usr/share/u880/dsp-presets/Vocal.json
+/usr/share/plasma/quicksettings/org.u880.quicksetting.soundmode/metadata.json
+/usr/share/plasma/quicksettings/org.u880.quicksetting.soundmode/contents/ui/main.qml
+/usr/share/plasma/quicksettings/org.u880.quicksetting.refreshrate/contents/ui/main.qml
+/usr/local/bin/u880-refresh-rate
+/usr/local/bin/u880-plug-watch
+/etc/systemd/user/u880-plug-watch.service
+/usr/local/bin/waydroid
+/var/lib/waydroid/waydroid.cfg
+/etc/polkit-1/rules.d/92-u880-tools-services.rules
+/etc/u880-zram.conf
+/usr/local/bin/u880-zram
+/usr/local/bin/u880-flashlight
+/usr/local/bin/u880-llm-setup
+/usr/local/bin/u880-compat-setup
+/usr/local/bin/u880-osk-auto
+/etc/systemd/user/u880-osk-auto.service
+/home/USER/.local/share/plasma/quicksettings/org.kde.plasma.quicksetting.flashlight/contents/ui/main.qml
 /usr/local/bin/u880-dp-audio
 /etc/systemd/user/u880-dp-audio.service
 /etc/systemd/system/u880-hall-lid.service
 /etc/systemd/system/u880-gyro.service
+/etc/nftables.conf
+/etc/ssh/sshd_config.d/10-u880-hardening.conf
+/etc/sysctl.d/90-u880-hardening.conf

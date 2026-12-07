@@ -1,6 +1,6 @@
 {
     "KPlugin": {
-        "Description": "Charge Bypass, Bluetooth Audio Redirect (A2DP), Auracast, and Hexagon NPU controls",
+        "Description": "Charge Bypass, Bluetooth Audio Redirect (A2DP), Auracast, Hexagon NPU, and Sound EQ controls",
         "FormFactors": [
             "handset",
             "tablet",
@@ -9,7 +9,7 @@
         "Icon": "preferences-system",
         "Name": "U880 Tools"
     },
-    "X-KDE-Keywords": "u880,charge,bypass,battery,limit,auracast,a2dp,bluetooth,audio,redirect,npu,hexagon,ai,llm,gemma,cdsp",
+    "X-KDE-Keywords": "u880,charge,bypass,battery,limit,auracast,a2dp,bluetooth,audio,redirect,npu,hexagon,ai,llm,gemma,cdsp,sound,eq,equalizer,dsp,bass",
     "X-KDE-System-Settings-Parent-Category": "system-administration",
     "X-KDE-Weight": 50
 }

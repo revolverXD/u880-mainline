@@ -1,0 +1,37 @@
+{
+  "input_gain": 0.0,
+  "output_gain": 0.0,
+  "eq_enable": true,
+  "eq": [
+    {"type": "highpass", "freq": 115.0, "gain": 0.0, "q": 0.71},
+    {"type": "bell", "freq": 190.0, "gain": 2.5, "q": 1.0},
+    {"type": "bell", "freq": 2400.0, "gain": 1.5, "q": 1.1},
+    {"type": "hishelf", "freq": 9500.0, "gain": 1.5, "q": 0.71},
+    {"type": "off", "freq": 12000.0, "gain": 0.0, "q": 0.71}
+  ],
+  "bass": {
+    "enable": false,
+    "amount": 0.0,
+    "harmonics": 5.0,
+    "scope": 160.0,
+    "floor": 90.0
+  },
+  "stereo": {
+    "enable": true,
+    "width": 0.25
+  },
+  "compressor": {
+    "enable": false,
+    "threshold": -18.0,
+    "ratio": 2.5,
+    "knee": 6.0,
+    "attack": 12.0,
+    "release": 80.0,
+    "makeup": 0.0
+  },
+  "limiter": {
+    "enable": true,
+    "threshold": -1.0,
+    "release": 5.0
+  }
+}

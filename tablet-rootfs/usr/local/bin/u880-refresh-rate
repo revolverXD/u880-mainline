@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Switch U880 DSI-1 display refresh rate between 60, 90, and 144 Hz via KScreen.
-# Usage: u880-refresh-rate <get|set <60|90|144>|status>
+# Switch U880 DSI-1 display refresh rate between 60, 90, 120, and 144 Hz via KScreen.
+# Usage: u880-refresh-rate <get|set <60|90|120|144>|status>
 set -euo pipefail
 
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}"
@@ -19,7 +19,8 @@ ensure_wayland_env() {
         local sock
         for sock in "$rdir"/wayland-[0-9]; do
             if [ -S "$sock" ]; then
-                export WAYLAND_DISPLAY="$(basename "$sock")"
+                WAYLAND_DISPLAY="$(basename "$sock")"
+                export WAYLAND_DISPLAY
                 return 0
             fi
         done
@@ -55,9 +56,9 @@ get_hz() {
 set_hz() {
     local target="${1:-}"
     case "$target" in
-        60|90|144) ;;
+        60|90|120|144) ;;
         *)
-            echo "Invalid refresh rate '$target' (expected 60, 90, or 144)" >&2
+            echo "Invalid refresh rate '$target' (expected 60, 90, 120, or 144)" >&2
             return 1
             ;;
     esac
@@ -110,7 +111,7 @@ case "$cmd" in
         printf 'hz=%s\n' "$(get_hz)"
         ;;
     *)
-        echo "Usage: $0 <get|set <60|90|144>|status>" >&2
+        echo "Usage: $0 <get|set <60|90|120|144>|status>" >&2
         exit 2
         ;;
 esac

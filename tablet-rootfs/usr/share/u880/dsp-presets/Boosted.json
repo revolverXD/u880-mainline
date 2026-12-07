@@ -1,0 +1,95 @@
+{
+  "_credit": "Adapted from JackHack96/EasyEffects-Presets/Boosted.json by Matteo Iervasi (JackHack96)",
+  "_source": "https://github.com/JackHack96/EasyEffects-Presets",
+  "_license": "MIT",
+  "input_gain": -2.0,
+  "output_gain": 0.0,
+  "eq_enable": true,
+  "eq": [
+    {
+      "type": "bell",
+      "freq": 32.0,
+      "gain": 5.0,
+      "q": 1.504760237537245
+    },
+    {
+      "type": "bell",
+      "freq": 64.0,
+      "gain": 5.0,
+      "q": 1.5047602375372453
+    },
+    {
+      "type": "bell",
+      "freq": 500.0,
+      "gain": 1.0,
+      "q": 1.5047602375372453
+    },
+    {
+      "type": "bell",
+      "freq": 1000.0,
+      "gain": 1.0,
+      "q": 1.504760237537245
+    },
+    {
+      "type": "bell",
+      "freq": 2000.0,
+      "gain": 2.0,
+      "q": 1.5047602375372449
+    },
+    {
+      "type": "bell",
+      "freq": 4000.0,
+      "gain": 4.0,
+      "q": 1.5047602375372449
+    },
+    {
+      "type": "bell",
+      "freq": 8000.0,
+      "gain": 3.0,
+      "q": 1.5047602375372453
+    },
+    {
+      "type": "bell",
+      "freq": 16000.0,
+      "gain": 2.0,
+      "q": 1.504760237537245
+    },
+    {
+      "type": "off",
+      "freq": 8000.0,
+      "gain": 0.0,
+      "q": 1.0
+    },
+    {
+      "type": "off",
+      "freq": 16000.0,
+      "gain": 0.0,
+      "q": 0.71
+    }
+  ],
+  "bass": {
+    "enable": false,
+    "amount": 0.0,
+    "harmonics": 5.0,
+    "scope": 160.0,
+    "floor": 90.0
+  },
+  "stereo": {
+    "enable": false,
+    "width": 0.0
+  },
+  "compressor": {
+    "enable": false,
+    "threshold": -18.0,
+    "ratio": 2.5,
+    "knee": 6.0,
+    "attack": 12.0,
+    "release": 80.0,
+    "makeup": 0.0
+  },
+  "limiter": {
+    "enable": true,
+    "threshold": -1.0,
+    "release": 5.0
+  }
+}

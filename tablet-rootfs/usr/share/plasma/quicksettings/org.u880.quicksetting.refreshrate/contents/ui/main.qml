@@ -16,10 +16,11 @@ import org.kde.plasma.private.mobileshell.state as MobileShellState
 QS.QuickSetting {
     id: root
 
-    readonly property var rates: [60, 90, 144]
+    readonly property var rates: [60, 90, 120, 144]
     readonly property var descriptions: [
         "60 Hz · Power saving",
         "90 Hz · Smooth & efficient",
+        "120 Hz · High refresh",
         "144 Hz · Ultra-smooth gaming"
     ]
     property int hz: 60
@@ -34,7 +35,7 @@ QS.QuickSetting {
     icon: "video-display"
     status: root.hz + " Hz"
     enabled: root.hz > 60
-    settingsCommand: "plasma-open-settings kcm_kscreen"
+    settingsCommand: "/usr/local/bin/u880-tools --tab display"
 
     function refreshState() {
         exec.connectSource(root.getCmd);
@@ -62,8 +63,8 @@ QS.QuickSetting {
 
     Connections {
         target: MobileShellState.ShellDBusClient
-        function onIsActionDrawerOpenChanged(visible) {
-            if (visible) {
+        function onIsActionDrawerOpenChanged() {
+            if (MobileShellState.ShellDBusClient.isActionDrawerOpen) {
                 root.refreshState();
             }
         }
@@ -240,7 +241,7 @@ QS.QuickSetting {
                                     id: rateSlider
                                     Layout.fillWidth: true
                                     from: 0
-                                    to: 2
+                                    to: 3
                                     stepSize: 1
                                     snapMode: Controls.Slider.SnapAlways
 
@@ -281,7 +282,7 @@ QS.QuickSetting {
                                             contentItem: PlasmaComponents.Label {
                                                 id: stopLabel
                                                 text: modelData + " Hz"
-                                                horizontalAlignment: index === 0 ? Text.AlignLeft : (index === 2 ? Text.AlignRight : Text.AlignHCenter)
+                                                horizontalAlignment: index === 0 ? Text.AlignLeft : (index === root.rates.length - 1 ? Text.AlignRight : Text.AlignHCenter)
                                                 font.bold: index === root.currentIndex
                                                 color: index === root.currentIndex ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
                                                 opacity: index === root.currentIndex ? 1.0 : 0.75
@@ -313,12 +314,12 @@ QS.QuickSetting {
                                     source: "settings-configure"
                                 }
                                 PlasmaComponents.Label {
-                                    text: "Open display settings"
+                                    text: "Display & Sensors Settings"
                                 }
                             }
 
                             onClicked: {
-                                MobileShell.ShellUtil.executeCommand("plasma-open-settings kcm_kscreen");
+                                MobileShell.ShellUtil.executeCommand("/usr/local/bin/u880-tools --tab display");
                                 overlayWindow.close();
                             }
                         }

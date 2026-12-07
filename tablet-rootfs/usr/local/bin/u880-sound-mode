@@ -1,183 +1,566 @@
-#!/usr/bin/env bash
-# Manage EasyEffects sound mode presets and global bypass for U880.
-# Usage: u880-sound-mode <list|get|set <Off|PresetName>|status|init>
-set -euo pipefail
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Manage U880 Lightweight PipeWire DSP presets and live parameters.
+# Replaces EasyEffects CLI control; drives /usr/lib/ladspa/u880_dsp.so in-process inside PipeWire.
+#
+# Usage:
+#   u880-sound-mode list
+#   u880-sound-mode get
+#   u880-sound-mode status
+#   u880-sound-mode set <Off|PresetName>
+#   u880-sound-mode init
+#   u880-sound-mode dump [PresetName]
+#   u880-sound-mode apply-json <json>
+#   u880-sound-mode save <PresetName> <json>
+#   u880-sound-mode delete <PresetName>
 
-PRESET_SRC_DIR="/usr/share/u880/easyeffects-presets"
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}"
-PRESET_DIR="$DATA_DIR/easyeffects/output"
-STATE_FILE="$STATE_DIR/u880-sound-mode"
-SEED_STAMP="$STATE_DIR/u880-sound-mode.seeded"
-SERVICE_UNIT="u880-easyeffects.service"
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
 
-ensure_session_env() {
-    local uid="${UID:-$(id -u)}"
-    local rdir="${XDG_RUNTIME_DIR:-/run/user/$uid}"
-    if [ -d "$rdir" ]; then
-        export XDG_RUNTIME_DIR="$rdir"
-        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$rdir/bus" ]; then
-            export DBUS_SESSION_BUS_ADDRESS="unix:path=$rdir/bus"
-        fi
-        if [ -z "${WAYLAND_DISPLAY:-}" ]; then
-            local sock
-            for sock in "$rdir"/wayland-[0-9]; do
-                if [ -S "$sock" ]; then
-                    export WAYLAND_DISPLAY="$(basename "$sock")"
-                    break
-                fi
-            done
-        fi
-    fi
+PRESET_SRC_DIR = Path("/usr/share/u880/dsp-presets")
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share"))
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state"))
+PRESET_DIR = DATA_DIR / "u880-dsp" / "presets"
+STATE_FILE = STATE_DIR / "u880-sound-mode"
+CURRENT_JSON = STATE_DIR / "u880-dsp-current.json"
+SEED_STAMP = STATE_DIR / "u880-dsp-presets.seeded"
+NODE_NAME = "effect_input.u880_dsp"
+
+EQ_TYPE_TO_INT = {
+    "off": 0,
+    "highpass": 1,
+    "bell": 2,
+    "loshelf": 3,
+    "hishelf": 4,
+    "lowpass": 5,
 }
+INT_TO_EQ_TYPE = {v: k for k, v in EQ_TYPE_TO_INT.items()}
 
-seed_presets() {
-    mkdir -p "$PRESET_DIR" "$STATE_DIR"
-    [ -e "$SEED_STAMP" ] && return 0
 
-    local existing=""
-    existing=$(find "$PRESET_DIR" -maxdepth 1 -type f -name '*.json' -print -quit 2>/dev/null || true)
-    if [ -z "$existing" ] && [ -d "$PRESET_SRC_DIR" ]; then
-        local f
-        for f in "$PRESET_SRC_DIR"/*.json; do
-            [ -f "$f" ] || continue
-            cp -n "$f" "$PRESET_DIR/"
-        done
-    fi
-    : > "$SEED_STAMP"
-}
-
-wait_for_easyeffects() {
-    local i
-    for i in $(seq 1 30); do
-        if easyeffects -b 3 >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 0.1
-    done
-    return 1
-}
-
-ensure_service() {
-    ensure_session_env
-    if ! systemctl --user is-active --quiet "$SERVICE_UNIT"; then
-        systemctl --user start "$SERVICE_UNIT"
-    fi
-    wait_for_easyeffects
-}
-
-list_presets() {
-    seed_presets
-    printf 'Off\n'
-    local f
-    while IFS= read -r -d '' f; do
-        basename "$f" .json
-    done < <(find "$PRESET_DIR" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null | LC_ALL=C sort -z)
-}
-
-get_active() {
-    seed_presets
-    ensure_session_env
-
-    if ! systemctl --user is-active --quiet "$SERVICE_UNIT"; then
-        printf 'Off\n'
-        return 0
-    fi
-
-    local bypass=""
-    bypass=$(easyeffects -b 3 2>/dev/null | tr -d '[:space:]' || true)
-    if [ "$bypass" = "1" ]; then
-        printf 'Off\n'
-        return 0
-    fi
-
-    local active=""
-    active=$(easyeffects -a output 2>/dev/null | sed '/^$/d' | head -n 1 || true)
-    if [ -z "$active" ] && [ -f "$STATE_FILE" ]; then
-        active=$(head -n 1 "$STATE_FILE" 2>/dev/null || true)
-    fi
-
-    if [ -n "$active" ] && [ "$active" != "Off" ] && [ -f "$PRESET_DIR/$active.json" ]; then
-        printf '%s\n' "$active"
-    elif [ "$bypass" = "2" ] && [ -n "$active" ] && [ -f "$PRESET_DIR/$active.json" ]; then
-        printf '%s\n' "$active"
-    else
-        printf 'Off\n'
-    fi
-}
-
-set_mode() {
-    local target="${1:-}"
-    if [ -z "$target" ]; then
-        echo "Missing mode argument (Off or preset name)" >&2
-        return 1
-    fi
-
-    seed_presets
-    ensure_service || {
-        echo "EasyEffects service did not become ready" >&2
-        return 1
+def default_config() -> dict:
+    return {
+        "input_gain": 0.0,
+        "output_gain": 0.0,
+        "eq_enable": False,
+        "eq": [
+            {"type": "highpass", "freq": 120.0, "gain": 0.0, "q": 0.71},
+            {"type": "bell", "freq": 64.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 125.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 250.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 500.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 1000.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 2000.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 4000.0, "gain": 0.0, "q": 1.0},
+            {"type": "bell", "freq": 8000.0, "gain": 0.0, "q": 1.0},
+            {"type": "hishelf", "freq": 16000.0, "gain": 0.0, "q": 0.71},
+        ],
+        "bass": {
+            "enable": False,
+            "amount": 0.0,
+            "harmonics": 5.0,
+            "scope": 160.0,
+            "floor": 90.0,
+        },
+        "stereo": {
+            "enable": False,
+            "width": 0.0,
+        },
+        "compressor": {
+            "enable": False,
+            "threshold": -18.0,
+            "ratio": 2.5,
+            "knee": 6.0,
+            "attack": 12.0,
+            "release": 80.0,
+            "makeup": 0.0,
+        },
+        "limiter": {
+            "enable": True,
+            "threshold": -1.0,
+            "release": 5.0,
+        },
     }
 
-    if [ "$target" = "Off" ] || [ "$target" = "off" ]; then
-        easyeffects -b 1 >/dev/null
-        printf 'Off\n' > "$STATE_FILE"
-        printf 'Off\n'
+
+def ensure_session_env() -> None:
+    uid = os.getuid()
+    rdir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    if os.path.isdir(rdir):
+        os.environ["XDG_RUNTIME_DIR"] = rdir
+        bus = os.path.join(rdir, "bus")
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS") and os.path.exists(bus):
+            os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+
+
+def seed_presets() -> None:
+    PRESET_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    seeded = set()
+    if SEED_STAMP.is_file():
+        seeded = {line.strip() for line in SEED_STAMP.read_text().splitlines() if line.strip()}
+    changed = False
+    if PRESET_SRC_DIR.is_dir():
+        for src in sorted(PRESET_SRC_DIR.glob("*.json")):
+            if src.name in seeded:
+                continue
+            dst = PRESET_DIR / src.name
+            if not dst.exists():
+                shutil.copy2(src, dst)
+            seeded.add(src.name)
+            changed = True
+    if changed or not SEED_STAMP.exists():
+        SEED_STAMP.write_text("\n".join(sorted(seeded)) + "\n")
+
+
+def list_preset_names() -> list[str]:
+    seed_presets()
+    names = sorted(p.stem for p in PRESET_DIR.glob("*.json"))
+    return ["Off"] + names
+
+
+def find_dsp_node_id() -> int | None:
+    ensure_session_env()
+    try:
+        out = subprocess.check_output(
+            ["pw-dump", "Node"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        nodes = json.loads(out)
+    except Exception:
+        return None
+    for obj in nodes:
+        props = obj.get("info", {}).get("props", {})
+        if props.get("node.name") == NODE_NAME:
+            return int(obj["id"])
+    return None
+
+
+def wait_for_dsp_node(timeout_s: float = 5.0) -> int | None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        nid = find_dsp_node_id()
+        if nid is not None:
+            return nid
+        time.sleep(0.1)
+    return None
+
+
+EE_TYPE_MAP = {
+    "off": "off",
+    "hi-pass": "highpass",
+    "highpass": "highpass",
+    "bell": "bell",
+    "lo-shelf": "loshelf",
+    "lowshelf": "loshelf",
+    "hi-shelf": "hishelf",
+    "highshelf": "hishelf",
+    "lo-pass": "lowpass",
+    "lowpass": "lowpass",
+}
+
+
+def convert_easyeffects_json(raw: dict) -> dict:
+    """Convert an EasyEffects output preset JSON into u880-dsp format."""
+    cfg = default_config()
+    for b in cfg["eq"]:
+        b["type"] = "off"
+    out = raw.get("output", {})
+    if not isinstance(out, dict):
+        return cfg
+
+    def find_plugin(prefix: str) -> dict | None:
+        for key, val in out.items():
+            if (key == prefix or key.startswith(prefix + "#")) and isinstance(val, dict):
+                if not val.get("bypass", False):
+                    return val
+        return None
+
+    eq = find_plugin("equalizer")
+    if eq:
+        cfg["eq_enable"] = True
+        cfg["input_gain"] = float(eq.get("input-gain", 0.0))
+        cfg["output_gain"] = float(eq.get("output-gain", 0.0))
+        left = eq.get("left", {})
+        if isinstance(left, dict):
+            band_keys = sorted(
+                (k for k in left.keys() if k.startswith("band") and k[4:].isdigit()),
+                key=lambda k: int(k[4:]),
+            )
+            idx = 0
+            for bk in band_keys:
+                if idx >= 10:
+                    break
+                b = left[bk]
+                if not isinstance(b, dict) or b.get("mute", False):
+                    continue
+                t = EE_TYPE_MAP.get(str(b.get("type", "Bell")).strip().lower(), "bell")
+                gain = float(b.get("gain", 0.0))
+                if t == "off" or (t in ("bell", "loshelf", "hishelf") and abs(gain) < 0.05):
+                    continue
+                cfg["eq"][idx] = {
+                    "type": t,
+                    "freq": float(b.get("frequency", 1000.0)),
+                    "gain": gain,
+                    "q": float(b.get("q", 1.0)),
+                }
+                idx += 1
+
+    bass = find_plugin("bass_enhancer")
+    if bass:
+        cfg["bass"] = {
+            "enable": True,
+            "amount": max(0.0, min(12.0, float(bass.get("amount", 0.0)))),
+            "harmonics": max(0.0, min(10.0, float(bass.get("harmonics", 5.0)))),
+            "scope": max(40.0, min(300.0, float(bass.get("scope", 160.0)))),
+            "floor": max(20.0, min(150.0, float(bass.get("floor", 90.0)))),
+        }
+
+    stereo = find_plugin("stereo_tools")
+    if stereo:
+        cfg["stereo"] = {
+            "enable": True,
+            "width": max(-1.0, min(1.0, float(stereo.get("stereo-base", 0.0)))),
+        }
+
+    comp = find_plugin("compressor")
+    if comp:
+        cfg["compressor"] = {
+            "enable": True,
+            "threshold": float(comp.get("threshold", -18.0)),
+            "ratio": float(comp.get("ratio", 2.5)),
+            "knee": abs(float(comp.get("knee", 6.0))),
+            "attack": float(comp.get("attack", 12.0)),
+            "release": float(comp.get("release", 80.0)),
+            "makeup": float(comp.get("makeup", 0.0)),
+        }
+
+    lim = find_plugin("limiter")
+    if lim:
+        cfg["limiter"] = {
+            "enable": True,
+            "threshold": float(lim.get("threshold", -1.0)),
+            "release": float(lim.get("release", 5.0)),
+        }
+    else:
+        cfg["limiter"] = {"enable": True, "threshold": -1.0, "release": 5.0}
+
+    return cfg
+
+
+def normalize_config(raw: dict) -> dict:
+    if isinstance(raw, dict) and isinstance(raw.get("output"), dict) and "eq" not in raw:
+        raw = convert_easyeffects_json(raw)
+    cfg = default_config()
+    if not isinstance(raw, dict):
+        return cfg
+    cfg["input_gain"] = float(raw.get("input_gain", 0.0))
+    cfg["output_gain"] = float(raw.get("output_gain", 0.0))
+    cfg["eq_enable"] = bool(raw.get("eq_enable", False))
+
+    raw_eq = raw.get("eq", [])
+    if isinstance(raw_eq, list):
+        for i in range(10):
+            if i < len(raw_eq) and isinstance(raw_eq[i], dict):
+                b = raw_eq[i]
+                t = b.get("type", "off")
+                if isinstance(t, (int, float)):
+                    t = INT_TO_EQ_TYPE.get(int(round(t)), "off")
+                t = str(t).lower()
+                if t not in EQ_TYPE_TO_INT:
+                    t = "off"
+                cfg["eq"][i] = {
+                    "type": t,
+                    "freq": float(b.get("freq", cfg["eq"][i]["freq"])),
+                    "gain": float(b.get("gain", 0.0)),
+                    "q": float(b.get("q", 0.71)),
+                }
+            else:
+                cfg["eq"][i] = {
+                    "type": "off",
+                    "freq": cfg["eq"][i]["freq"],
+                    "gain": 0.0,
+                    "q": 0.71,
+                }
+
+    for section in ("bass", "stereo", "compressor", "limiter"):
+        if isinstance(raw.get(section), dict):
+            for k, v in cfg[section].items():
+                if k in raw[section]:
+                    cfg[section][k] = bool(raw[section][k]) if isinstance(v, bool) else float(raw[section][k])
+
+    return cfg
+
+
+def config_to_pw_params(cfg: dict, bypass: bool) -> str:
+    pairs: list[tuple[str, float]] = [
+        ("u880_dsp:bypass", 1.0 if bypass else 0.0),
+        ("u880_dsp:input_gain", cfg["input_gain"]),
+        ("u880_dsp:output_gain", cfg["output_gain"]),
+        ("u880_dsp:eq_enable", 1.0 if cfg["eq_enable"] else 0.0),
+    ]
+    for i, b in enumerate(cfg["eq"][:10]):
+        pairs.extend([
+            (f"u880_dsp:eq{i}_type", float(EQ_TYPE_TO_INT.get(b["type"], 0))),
+            (f"u880_dsp:eq{i}_freq", b["freq"]),
+            (f"u880_dsp:eq{i}_gain", b["gain"]),
+            (f"u880_dsp:eq{i}_q", b["q"]),
+        ])
+    bass = cfg["bass"]
+    pairs.extend([
+        ("u880_dsp:bass_enable", 1.0 if bass["enable"] else 0.0),
+        ("u880_dsp:bass_amount", bass["amount"]),
+        ("u880_dsp:bass_harmonics", bass["harmonics"]),
+        ("u880_dsp:bass_scope", bass["scope"]),
+        ("u880_dsp:bass_floor", bass["floor"]),
+    ])
+    stereo = cfg["stereo"]
+    pairs.extend([
+        ("u880_dsp:stereo_enable", 1.0 if stereo["enable"] else 0.0),
+        ("u880_dsp:stereo_width", stereo["width"]),
+    ])
+    comp = cfg["compressor"]
+    pairs.extend([
+        ("u880_dsp:comp_enable", 1.0 if comp["enable"] else 0.0),
+        ("u880_dsp:comp_threshold", comp["threshold"]),
+        ("u880_dsp:comp_ratio", comp["ratio"]),
+        ("u880_dsp:comp_knee", comp["knee"]),
+        ("u880_dsp:comp_attack", comp["attack"]),
+        ("u880_dsp:comp_release", comp["release"]),
+        ("u880_dsp:comp_makeup", comp["makeup"]),
+    ])
+    lim = cfg["limiter"]
+    pairs.extend([
+        ("u880_dsp:lim_enable", 1.0 if lim["enable"] else 0.0),
+        ("u880_dsp:lim_threshold", lim["threshold"]),
+        ("u880_dsp:lim_release", lim["release"]),
+    ])
+    items = " ".join(f'"{k}" {v:.6g}' for k, v in pairs)
+    return "{ params = [ " + items + " ] }"
+
+
+def apply_to_pipewire(cfg: dict, bypass: bool, wait_s: float = 1.0) -> None:
+    nid = find_dsp_node_id()
+    if nid is None and wait_s > 0:
+        nid = wait_for_dsp_node(wait_s)
+    if nid is None:
+        raise RuntimeError(f"PipeWire node '{NODE_NAME}' not found")
+    payload = config_to_pw_params(cfg, bypass)
+    subprocess.run(
+        ["pw-cli", "set-param", str(nid), "Props", payload],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=5,
+    )
+
+
+def read_live_bypass() -> bool | None:
+    nid = find_dsp_node_id()
+    if nid is None:
+        return None
+    try:
+        out = subprocess.check_output(
+            ["pw-dump", str(nid)],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+        objs = json.loads(out)
+        for obj in objs:
+            props_list = obj.get("info", {}).get("params", {}).get("Props", [])
+            for prop in props_list:
+                params = prop.get("params", [])
+                for i in range(0, len(params) - 1, 2):
+                    if params[i] == "u880_dsp:bypass":
+                        return float(params[i + 1]) >= 0.5
+    except Exception:
+        return None
+    return None
+
+
+def get_active() -> str:
+    seed_presets()
+    bypass = read_live_bypass()
+    if bypass is True:
+        return "Off"
+    saved = "Off"
+    if STATE_FILE.is_file():
+        saved = STATE_FILE.read_text().strip() or "Off"
+    if saved == "Off":
+        return "Off"
+    if saved == "Custom" and CURRENT_JSON.is_file():
+        return "Custom"
+    if (PRESET_DIR / f"{saved}.json").is_file():
+        return saved
+    return "Off"
+
+
+def load_preset(name: str) -> dict:
+    p = PRESET_DIR / f"{name}.json"
+    if not p.is_file():
+        raise FileNotFoundError(f"Preset '{name}' not found in {PRESET_DIR}")
+    return normalize_config(json.loads(p.read_text()))
+
+
+def set_mode(target: str) -> str:
+    seed_presets()
+    if not target:
+        raise ValueError("Missing mode argument (Off or preset name)")
+    if target.lower() == "off":
+        cfg = default_config()
+        if CURRENT_JSON.is_file():
+            try:
+                cfg = normalize_config(json.loads(CURRENT_JSON.read_text()))
+            except Exception:
+                pass
+        apply_to_pipewire(cfg, bypass=True)
+        STATE_FILE.write_text("Off\n")
+        return "Off"
+
+    cfg = load_preset(target)
+    apply_to_pipewire(cfg, bypass=False)
+    STATE_FILE.write_text(f"{target}\n")
+    CURRENT_JSON.write_text(json.dumps(cfg, indent=2) + "\n")
+    return target
+
+
+def validate_preset_name(name: str) -> str:
+    clean = name.strip()
+    if not clean or clean.lower() in ("off", "custom"):
+        raise ValueError("Invalid preset name")
+    if "/" in clean or "\\" in clean or ".." in clean or "\n" in clean or "\r" in clean:
+        raise ValueError("Preset name contains disallowed characters")
+    return clean
+
+
+def cmd_init() -> int:
+    seed_presets()
+    nid = wait_for_dsp_node(5.0)
+    if nid is None:
         return 0
-    fi
+    saved = STATE_FILE.read_text().strip() if STATE_FILE.is_file() else "Off"
+    if saved == "Custom" and CURRENT_JSON.is_file():
+        try:
+            cfg = normalize_config(json.loads(CURRENT_JSON.read_text()))
+            apply_to_pipewire(cfg, bypass=False, wait_s=0)
+            return 0
+        except Exception:
+            pass
+    if saved and saved != "Off" and (PRESET_DIR / f"{saved}.json").is_file():
+        try:
+            cfg = load_preset(saved)
+            apply_to_pipewire(cfg, bypass=False, wait_s=0)
+            return 0
+        except Exception:
+            pass
+    try:
+        apply_to_pipewire(default_config(), bypass=True, wait_s=0)
+    except Exception:
+        pass
+    STATE_FILE.write_text("Off\n")
+    return 0
 
-    if [ ! -f "$PRESET_DIR/$target.json" ]; then
-        echo "EasyEffects preset '$target' not found in $PRESET_DIR" >&2
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "get"
+    try:
+        if cmd == "list":
+            for p in list_preset_names():
+                print(p)
+            return 0
+
+        if cmd == "get":
+            print(get_active())
+            return 0
+
+        if cmd == "status":
+            active = get_active()
+            print(f"active={active}")
+            for p in list_preset_names():
+                print(f"preset={p}")
+            return 0
+
+        if cmd == "set":
+            target = " ".join(sys.argv[2:]).strip()
+            print(set_mode(target))
+            return 0
+
+        if cmd == "init":
+            return cmd_init()
+
+        if cmd == "dump":
+            seed_presets()
+            name = " ".join(sys.argv[2:]).strip()
+            if name and name.lower() != "off":
+                cfg = load_preset(name)
+            elif CURRENT_JSON.is_file():
+                cfg = normalize_config(json.loads(CURRENT_JSON.read_text()))
+            else:
+                active = get_active()
+                if active not in ("Off", "Custom"):
+                    cfg = load_preset(active)
+                else:
+                    cfg = default_config()
+            print(json.dumps(cfg))
+            return 0
+
+        if cmd == "apply-json":
+            seed_presets()
+            raw_text = " ".join(sys.argv[2:]).strip()
+            if not raw_text:
+                raw_text = sys.stdin.read()
+            cfg = normalize_config(json.loads(raw_text))
+            apply_to_pipewire(cfg, bypass=False)
+            CURRENT_JSON.write_text(json.dumps(cfg, indent=2) + "\n")
+            STATE_FILE.write_text("Custom\n")
+            print("Custom")
+            return 0
+
+        if cmd == "save":
+            seed_presets()
+            if len(sys.argv) < 3:
+                raise ValueError("Usage: u880-sound-mode save <PresetName> <json>")
+            name = validate_preset_name(sys.argv[2])
+            raw_text = " ".join(sys.argv[3:]).strip()
+            if not raw_text:
+                raw_text = sys.stdin.read()
+            cfg = normalize_config(json.loads(raw_text))
+            (PRESET_DIR / f"{name}.json").write_text(json.dumps(cfg, indent=2) + "\n")
+            apply_to_pipewire(cfg, bypass=False)
+            CURRENT_JSON.write_text(json.dumps(cfg, indent=2) + "\n")
+            STATE_FILE.write_text(f"{name}\n")
+            print(name)
+            return 0
+
+        if cmd == "delete":
+            seed_presets()
+            name = validate_preset_name(" ".join(sys.argv[2:]))
+            p = PRESET_DIR / f"{name}.json"
+            if p.is_file():
+                p.unlink()
+            if get_active() == name:
+                set_mode("Off")
+            print("OK")
+            return 0
+
+        print(
+            f"Usage: {sys.argv[0]} <list|get|status|set <name>|init|dump [name]|apply-json <json>|save <name> <json>|delete <name>>",
+            file=sys.stderr,
+        )
+        return 2
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
         return 1
-    fi
 
-    easyeffects -l "$target" >/dev/null
-    easyeffects -b 2 >/dev/null
-    printf '%s\n' "$target" > "$STATE_FILE"
-    printf '%s\n' "$target"
-}
 
-init_service() {
-    seed_presets
-    ensure_session_env
-    wait_for_easyeffects || exit 0
-    local saved="Off"
-    if [ -f "$STATE_FILE" ]; then
-        saved=$(head -n 1 "$STATE_FILE" 2>/dev/null || echo "Off")
-    fi
-    if [ -n "$saved" ] && [ "$saved" != "Off" ] && [ -f "$PRESET_DIR/$saved.json" ]; then
-        easyeffects -l "$saved" >/dev/null 2>&1 || true
-        easyeffects -b 2 >/dev/null 2>&1 || true
-    else
-        easyeffects -b 1 >/dev/null 2>&1 || true
-        printf 'Off\n' > "$STATE_FILE"
-    fi
-}
-
-cmd="${1:-get}"
-case "$cmd" in
-    list)
-        list_presets
-        ;;
-    get)
-        get_active
-        ;;
-    set)
-        shift
-        set_mode "$*"
-        ;;
-    status)
-        active=$(get_active)
-        printf 'active=%s\n' "$active"
-        while IFS= read -r p; do
-            printf 'preset=%s\n' "$p"
-        done < <(list_presets)
-        ;;
-    init)
-        init_service
-        ;;
-    *)
-        echo "Usage: $0 <list|get|set <Off|PresetName>|status|init>" >&2
-        exit 2
-        ;;
-esac
+if __name__ == "__main__":
+    sys.exit(main())

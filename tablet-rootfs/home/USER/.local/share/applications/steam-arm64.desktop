@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Steam (native ARM64)
+Name=Steam
 Comment=Valve's native Linux ARM64 Steam client
 Exec=/usr/local/bin/steam-arm64
-Icon=steam
+Icon=/usr/share/icons/Papirus/64x64/apps/steam.svg
 Terminal=false
 Type=Application
 Categories=Game;

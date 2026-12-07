@@ -1,0 +1,95 @@
+{
+  "_credit": "Adapted from JackHack96/EasyEffects-Presets/Dolby Atmos.json by Matteo Iervasi (JackHack96)",
+  "_source": "https://github.com/JackHack96/EasyEffects-Presets",
+  "_license": "MIT",
+  "input_gain": 0.0,
+  "output_gain": 0.0,
+  "eq_enable": true,
+  "eq": [
+    {
+      "type": "bell",
+      "freq": 25.0,
+      "gain": 4.5,
+      "q": 0.7
+    },
+    {
+      "type": "bell",
+      "freq": 60.0,
+      "gain": 3.8,
+      "q": 0.9
+    },
+    {
+      "type": "bell",
+      "freq": 125.0,
+      "gain": 2.2,
+      "q": 1.0
+    },
+    {
+      "type": "bell",
+      "freq": 250.0,
+      "gain": -1.5,
+      "q": 1.2
+    },
+    {
+      "type": "bell",
+      "freq": 500.0,
+      "gain": -0.8,
+      "q": 1.2
+    },
+    {
+      "type": "bell",
+      "freq": 1000.0,
+      "gain": 1.0,
+      "q": 1.5
+    },
+    {
+      "type": "bell",
+      "freq": 2000.0,
+      "gain": 2.0,
+      "q": 1.5
+    },
+    {
+      "type": "bell",
+      "freq": 4000.0,
+      "gain": 2.8,
+      "q": 1.2
+    },
+    {
+      "type": "bell",
+      "freq": 8000.0,
+      "gain": 3.5,
+      "q": 1.0
+    },
+    {
+      "type": "bell",
+      "freq": 16000.0,
+      "gain": 4.0,
+      "q": 0.8
+    }
+  ],
+  "bass": {
+    "enable": true,
+    "amount": 5.0,
+    "harmonics": 8.5,
+    "scope": 150.0,
+    "floor": 100.0
+  },
+  "stereo": {
+    "enable": true,
+    "width": 0.0
+  },
+  "compressor": {
+    "enable": false,
+    "threshold": -18.0,
+    "ratio": 2.5,
+    "knee": 6.0,
+    "attack": 12.0,
+    "release": 80.0,
+    "makeup": 0.0
+  },
+  "limiter": {
+    "enable": true,
+    "threshold": -1.0,
+    "release": 5.0
+  }
+}

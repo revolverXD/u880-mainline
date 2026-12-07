@@ -66,10 +66,20 @@ connect_and_route() {
     fi
 
     local sink_id=""
-    local i
-    for i in $(seq 1 16); do
+    local _
+    for _ in $(seq 1 16); do
         sink_id="$(find_bt_sink_id "$mac" || true)"
         if [[ -n "$sink_id" ]]; then
+            # Prefer Opus (a2dp-sink-opus_05) when available so double-hop BT
+            # (Tablet -> PC -> BT headphones) does not saturate PC hci0 airtime.
+            local card="bluez_card.${mac_us}"
+            if command -v pactl >/dev/null 2>&1 && \
+               pactl list cards 2>/dev/null | grep -A 30 "Name: ${card}$" | grep -q "a2dp-sink-opus_05:.*available: yes"; then
+                if pactl set-card-profile "$card" a2dp-sink-opus_05 >/dev/null 2>&1; then
+                    sleep 0.4
+                    sink_id="$(find_bt_sink_id "$mac" || echo "$sink_id")"
+                fi
+            fi
             wpctl set-default "$sink_id" >/dev/null 2>&1 || true
             echo "Connected and routed default audio sink to $mac (PipeWire sink $sink_id)."
             return 0

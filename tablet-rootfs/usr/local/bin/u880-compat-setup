@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# u880-compat-setup — Install / download Steam (ARM64), ARM64 Proton builds,
+# FEX-Emu, DXVK, and VKD3D-Proton from U880 Tools KCM or CLI.
+#
+# Usage:
+#   u880-compat-setup status
+#   u880-compat-setup install-steam
+#   u880-compat-setup download-ge-proton
+#   u880-compat-setup download-droiddeck-proton
+#   u880-compat-setup download-fex
+#   u880-compat-setup download-dxvk
+#   u880-compat-setup download-vkd3d
+set -euo pipefail
+
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+STEAM_ROOT="$HOME/steam-arm/root"
+CT_DIR="$DATA_DIR/Steam/compatibilitytools.d"
+COMPAT_DIR="$DATA_DIR/u880-compat"
+DL_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/u880-compat-dl"
+
+mkdir -p "$CT_DIR" "$COMPAT_DIR" "$DL_DIR"
+
+# If microSD is mounted and writable, store large Proton builds there and symlink into Steam
+proton_target_dir() {
+    if [[ -d "$HOME/sd" && -w "$HOME/sd" ]]; then
+        mkdir -p "$HOME/sd/compatibilitytools.d"
+        echo "$HOME/sd/compatibilitytools.d"
+    else
+        echo "$CT_DIR"
+    fi
+}
+
+gh_latest_asset() {
+    local repo="$1"
+    local regex="$2"
+    curl -sfL "https://api.github.com/repos/$repo/releases?per_page=10" | python3 -c '
+import json, re, sys
+pat = re.compile(sys.argv[1])
+for rel in json.load(sys.stdin):
+    for a in rel.get("assets", []):
+        name = a.get("name", "")
+        if pat.search(name):
+            print(rel.get("tag_name", ""), name, a.get("browser_download_url", ""))
+            sys.exit(0)
+sys.exit(1)
+' "$regex"
+}
+
+download_arm64_proton() {
+    local repo="$1"
+    local label="$2"
+    echo "Checking latest ARM64 release for $repo..."
+    local info tag name url
+    info="$(gh_latest_asset "$repo" 'aarch64\.tar\.gz$')" || {
+        echo "No aarch64.tar.gz asset found in $repo releases." >&2
+        return 1
+    }
+    read -r tag name url <<< "$info"
+    local dest_base
+    dest_base="$(proton_target_dir)"
+    local archive="$DL_DIR/$name"
+
+    echo "Downloading $name ($tag)..."
+    curl -fL --retry 3 -C - -o "$archive" "$url"
+
+    local topdir
+    topdir="$(tar -tzf "$archive" | head -n 1 | cut -d/ -f1)"
+    echo "Extracting $topdir into $dest_base..."
+    tar -xzf "$archive" -C "$dest_base"
+    if [[ "$dest_base" != "$CT_DIR" && -n "$topdir" ]]; then
+        ln -sfn "$dest_base/$topdir" "$CT_DIR/$topdir"
+    fi
+    rm -f "$archive"
+    echo "Installed $label ($tag -> $topdir). Restart Steam to select it."
+}
+
+cmd_status() {
+    local steam_st="Not installed"
+    [[ -x "$STEAM_ROOT/steamrtarm64/steam" ]] && steam_st="Installed ($STEAM_ROOT)"
+
+    local protons
+    protons="$(find "$CT_DIR" -maxdepth 1 -mindepth 1 -printf '%f, ' 2>/dev/null | sed 's/, $//' || true)"
+    [[ -z "$protons" ]] && protons="None"
+
+    local fex_st="Not installed"
+    if command -v FEXInterpreter >/dev/null 2>&1 || command -v FEXRootFSFetcher >/dev/null 2>&1; then
+        local rfs_count
+        rfs_count="$( { find "$DATA_DIR/fex-emu/RootFS" -maxdepth 1 -mindepth 1 2>/dev/null || true; } | wc -l )"
+        fex_st="Installed (RootFS entries: $rfs_count)"
+    fi
+
+    local dxvk_st="Not downloaded"
+    [[ -f "$COMPAT_DIR/dxvk/VERSION" ]] && dxvk_st="$(cat "$COMPAT_DIR/dxvk/VERSION") ($COMPAT_DIR/dxvk)"
+
+    local vkd3d_st="Not downloaded"
+    [[ -f "$COMPAT_DIR/vkd3d-proton/VERSION" ]] && vkd3d_st="$(cat "$COMPAT_DIR/vkd3d-proton/VERSION") ($COMPAT_DIR/vkd3d-proton)"
+
+    printf 'steam=%s\n' "$steam_st"
+    printf 'protons=%s\n' "$protons"
+    printf 'fex=%s\n' "$fex_st"
+    printf 'dxvk=%s\n' "$dxvk_st"
+    printf 'vkd3d=%s\n' "$vkd3d_st"
+}
+
+cmd_install_steam() {
+    local manifest_url="https://client-update.fastly.steamstatic.com/steam_client_ubuntu12_arm64"
+    local work="$DL_DIR/steam-arm64"
+    mkdir -p "$work" "$STEAM_ROOT"
+    echo "Fetching Valve ARM64 Steam manifest..."
+    curl -fL --retry 3 -o "$work/manifest.vdf" "$manifest_url"
+    python3 -c '
+import os, re, subprocess, sys, zipfile
+manifest = open(sys.argv[1]).read()
+work = sys.argv[2]
+root = sys.argv[3]
+zips = re.findall(r"\"file\"\s+\"([^\"]+\.zip[^\"]*)\"", manifest)
+if not zips:
+    print("No zip entries found in manifest", file=sys.stderr)
+    sys.exit(1)
+base = "https://client-update.fastly.steamstatic.com/"
+for z in zips:
+    out = os.path.join(work, os.path.basename(z))
+    print("Downloading", z)
+    subprocess.check_call(["curl", "-fL", "--retry", "3", "-o", out, base + z])
+    with zipfile.ZipFile(out) as zf:
+        zf.extractall(root)
+print("Extracted", len(zips), "Steam ARM64 packages into", root)
+' "$work/manifest.vdf" "$work" "$STEAM_ROOT"
+    chmod +x "$STEAM_ROOT/steamrtarm64/steam" 2>/dev/null || true
+    echo "Steam (native ARM64) installed/updated in $STEAM_ROOT."
+}
+
+cmd_download_fex() {
+    if command -v FEXRootFSFetcher >/dev/null 2>&1; then
+        echo "Running FEXRootFSFetcher..."
+        FEXRootFSFetcher -y -x -a 2>&1 || true
+        echo "FEX RootFS fetch complete."
+        return 0
+    fi
+    local src="$DL_DIR/FEX"
+    if [[ -d "$src/.git" ]]; then
+        git -C "$src" pull --ff-only
+    else
+        git clone --depth=1 --recurse-submodules https://github.com/FEX-Emu/FEX.git "$src"
+    fi
+    echo "FEX-Emu source cloned to $src (build with cmake -B build -G Ninja && ninja -C build)."
+}
+
+cmd_download_dxvk() {
+    local info tag name url
+    info="$(gh_latest_asset "doitsujin/dxvk" '^dxvk-[0-9].*\.tar\.gz$')" || {
+        echo "Could not find latest DXVK tarball on GitHub." >&2
+        return 1
+    }
+    read -r tag name url <<< "$info"
+    local archive="$DL_DIR/$name"
+    echo "Downloading DXVK $tag ($name)..."
+    curl -fL --retry 3 -C - -o "$archive" "$url"
+    rm -rf "$COMPAT_DIR/dxvk"
+    mkdir -p "$COMPAT_DIR/dxvk"
+    tar -xzf "$archive" --strip-components=1 -C "$COMPAT_DIR/dxvk"
+    printf '%s\n' "$tag" > "$COMPAT_DIR/dxvk/VERSION"
+    rm -f "$archive"
+    echo "Downloaded DXVK $tag to $COMPAT_DIR/dxvk"
+}
+
+cmd_download_vkd3d() {
+    local info tag name url
+    info="$(gh_latest_asset "HansKristian-Work/vkd3d-proton" '^vkd3d-proton-[0-9].*\.tar\.zst$')" || {
+        echo "Could not find latest VKD3D-Proton tarball on GitHub." >&2
+        return 1
+    }
+    read -r tag name url <<< "$info"
+    local archive="$DL_DIR/$name"
+    echo "Downloading VKD3D-Proton $tag ($name)..."
+    curl -fL --retry 3 -C - -o "$archive" "$url"
+    rm -rf "$COMPAT_DIR/vkd3d-proton"
+    mkdir -p "$COMPAT_DIR/vkd3d-proton"
+    tar --zstd -xf "$archive" --strip-components=1 -C "$COMPAT_DIR/vkd3d-proton"
+    printf '%s\n' "$tag" > "$COMPAT_DIR/vkd3d-proton/VERSION"
+    rm -f "$archive"
+    echo "Downloaded VKD3D-Proton $tag to $COMPAT_DIR/vkd3d-proton"
+}
+
+case "${1:-status}" in
+    status)
+        cmd_status
+        ;;
+    install-steam)
+        cmd_install_steam
+        ;;
+    download-ge-proton)
+        download_arm64_proton "GloriousEggroll/proton-ge-custom" "GE-Proton (ARM64)"
+        ;;
+    download-droiddeck-proton)
+        download_arm64_proton "Droid-Deck/DroidDeck-Proton" "DroidDeck-Proton (ARM64)"
+        ;;
+    download-fex)
+        cmd_download_fex
+        ;;
+    download-dxvk)
+        cmd_download_dxvk
+        ;;
+    download-vkd3d)
+        cmd_download_vkd3d
+        ;;
+    *)
+        echo "Usage: $0 <status|install-steam|download-ge-proton|download-droiddeck-proton|download-fex|download-dxvk|download-vkd3d>" >&2
+        exit 2
+        ;;
+esac

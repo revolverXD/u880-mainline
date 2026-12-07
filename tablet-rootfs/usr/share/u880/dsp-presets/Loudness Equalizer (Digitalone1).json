@@ -1,0 +1,95 @@
+{
+  "_credit": "Adapted from Digitalone1/EasyEffects-Presets/LoudnessEqualizer.json by Giusy Digital (Digitalone1)",
+  "_source": "https://github.com/Digitalone1/EasyEffects-Presets",
+  "_license": "MIT",
+  "input_gain": 0.0,
+  "output_gain": 0.0,
+  "eq_enable": true,
+  "eq": [
+    {
+      "type": "bell",
+      "freq": 32.0,
+      "gain": 3.5,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 64.0,
+      "gain": 2.0,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 128.0,
+      "gain": 1.0,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 512.0,
+      "gain": -0.5,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 1024.0,
+      "gain": -1.5,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 2048.0,
+      "gain": -0.25,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 4096.0,
+      "gain": 1.25,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 8192.0,
+      "gain": 2.75,
+      "q": 1.6
+    },
+    {
+      "type": "bell",
+      "freq": 16384.0,
+      "gain": 3.0,
+      "q": 1.6
+    },
+    {
+      "type": "off",
+      "freq": 16000.0,
+      "gain": 0.0,
+      "q": 0.71
+    }
+  ],
+  "bass": {
+    "enable": false,
+    "amount": 0.0,
+    "harmonics": 5.0,
+    "scope": 160.0,
+    "floor": 90.0
+  },
+  "stereo": {
+    "enable": false,
+    "width": 0.0
+  },
+  "compressor": {
+    "enable": true,
+    "threshold": -10.0,
+    "ratio": 5.0,
+    "knee": 24.0,
+    "attack": 130.0,
+    "release": 600.0,
+    "makeup": 0.0
+  },
+  "limiter": {
+    "enable": true,
+    "threshold": -1.0,
+    "release": 10.0
+  }
+}

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# u880-osk-auto — Automatically disables KWin's on-screen keyboard (VirtualKeyboard mode=0)
+# whenever a physical USB or Bluetooth alphanumeric keyboard is connected, and restores
+# VirtualKeyboard mode=2 (Always On) when all external keyboards disconnect.
+#
+# Usage:
+#   u880-osk-auto          (run daemon)
+#   u880-osk-auto status   (print detected external keyboards & current mode)
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# Linux input key bitmask for QWERTY letters Q..P (16..25) + A..L (30..38) + Z..M (44..50)
+# Distinguishes real alphanumeric keyboards from mice, gamepads, AVRCP media controls, and power keys.
+ALPHA_KEYS_MASK = 0
+for _k in list(range(16, 26)) + list(range(30, 39)) + list(range(44, 51)):
+    ALPHA_KEYS_MASK |= (1 << _k)
+
+# BUS_USB = 0x0003, BUS_BLUETOOTH = 0x0005
+EXTERNAL_BUSES = {"0003", "0005"}
+
+running = True
+
+
+def parse_key_caps(cap_str: str) -> int:
+    # sysfs capabilities/key is space-separated hex words, most-significant word first
+    bits = 0
+    for word in cap_str.strip().split():
+        try:
+            bits = (bits << 64) | int(word, 16)
+        except ValueError:
+            return 0
+    return bits
+
+
+def find_external_keyboards() -> list[str]:
+    found = []
+    inp = Path("/sys/class/input")
+    if not inp.is_dir():
+        return found
+    for ev in sorted(inp.glob("event*")):
+        dev = ev / "device"
+        try:
+            bus = (dev / "id/bustype").read_text().strip().lower().zfill(4)
+            if bus not in EXTERNAL_BUSES:
+                continue
+            caps = parse_key_caps((dev / "capabilities/key").read_text())
+            if (caps & ALPHA_KEYS_MASK) == ALPHA_KEYS_MASK:
+                name = (dev / "name").read_text().strip()
+                bus_lbl = "USB" if bus == "0003" else "BT"
+                found.append(f"{name} ({bus_lbl})")
+        except Exception:
+            continue
+    return found
+
+
+def get_vk_mode() -> int | None:
+    try:
+        out = subprocess.check_output(
+            [
+                "busctl", "--user", "get-property",
+                "org.kde.KWin", "/VirtualKeyboard",
+                "org.kde.kwin.VirtualKeyboard", "mode",
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        ).strip()
+        parts = out.split()
+        if len(parts) >= 2:
+            return int(parts[1])
+    except Exception:
+        pass
+    return None
+
+
+def set_vk_mode(mode: int) -> None:
+    try:
+        subprocess.run(
+            [
+                "busctl", "--user", "set-property",
+                "org.kde.KWin", "/VirtualKeyboard",
+                "org.kde.kwin.VirtualKeyboard", "mode", "i", str(mode),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        if mode == 0:
+            subprocess.run(
+                [
+                    "busctl", "--user", "set-property",
+                    "org.kde.KWin", "/VirtualKeyboard",
+                    "org.kde.kwin.VirtualKeyboard", "active", "b", "false",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+    except Exception:
+        pass
+
+
+def handle_sig(signum, frame) -> None:
+    global running
+    running = False
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "status":
+        kbs = find_external_keyboards()
+        mode = get_vk_mode()
+        print("keyboards=" + (", ".join(kbs) if kbs else "None"))
+        print("mode=" + (str(mode) if mode is not None else "unknown"))
+        return 0
+
+    signal.signal(signal.SIGTERM, handle_sig)
+    signal.signal(signal.SIGINT, handle_sig)
+
+    last_has_kb: bool | None = None
+    saved_mode = 2
+
+    while running:
+        has_kb = bool(find_external_keyboards())
+        if last_has_kb is None or has_kb != last_has_kb:
+            if has_kb:
+                cur = get_vk_mode()
+                if cur is not None and cur != 0:
+                    saved_mode = cur
+                set_vk_mode(0)
+            else:
+                set_vk_mode(saved_mode if saved_mode != 0 else 2)
+            last_has_kb = has_kb
+        time.sleep(2.0)
+
+    # Restore OSK on service stop so the user isn't left without a keyboard
+    if last_has_kb:
+        set_vk_mode(saved_mode if saved_mode != 0 else 2)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

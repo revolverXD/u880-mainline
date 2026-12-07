@@ -24,8 +24,8 @@ if [ ! -x "$PV" ]; then
     exit 1
 fi
 
-OUT_DIR="/tmp/qnn-pv-$(id -un)"
-mkdir -p "$OUT_DIR"
+OUT_DIR="$(mktemp -d -t qnn-pv.XXXXXX)"
+trap 'rm -rf "$OUT_DIR"' EXIT
 
 echo
 echo "=== QNN DSP/HTP Core Version ==="
@@ -34,8 +34,6 @@ echo "=== QNN DSP/HTP Core Version ==="
 echo
 echo "=== QNN DSP/HTP Unit Test ==="
 "$PV" --backend dsp --testBackend --targetPath "$OUT_DIR"
-
-rm -rf "$OUT_DIR"
 
 if [ "${1:-}" = "--full" ] && [ -x /usr/local/bin/fastrpc-healthcheck ]; then
     echo

@@ -26,7 +26,7 @@ QS.QuickSetting {
     icon: "view-media-equalizer"
     status: root.busy ? "Applying…" : (root.activePreset === "Off" ? "Off (Bypass)" : root.activePreset)
     enabled: root.activePreset !== "Off"
-    settingsCommand: "easyeffects"
+    settingsCommand: "/usr/local/bin/u880-tools --tab sound"
 
     function shellQuote(arg) {
         return "'" + String(arg).replace(/'/g, "'\\''") + "'";
@@ -55,8 +55,8 @@ QS.QuickSetting {
 
     Connections {
         target: MobileShellState.ShellDBusClient
-        function onIsActionDrawerOpenChanged(visible) {
-            if (visible && !root.busy) {
+        function onIsActionDrawerOpenChanged() {
+            if (MobileShellState.ShellDBusClient.isActionDrawerOpen && !root.busy) {
                 root.refreshState();
             }
         }
@@ -317,12 +317,12 @@ QS.QuickSetting {
                                     source: "view-media-equalizer"
                                 }
                                 PlasmaComponents.Label {
-                                    text: "Open EasyEffects"
+                                    text: "Sound EQ Settings"
                                 }
                             }
 
                             onClicked: {
-                                MobileShell.ShellUtil.executeCommand("easyeffects");
+                                MobileShell.ShellUtil.executeCommand("/usr/local/bin/u880-tools --tab sound");
                                 overlayWindow.close();
                             }
                         }

@@ -9,6 +9,21 @@ ExecStartPre=/bin/sleep 2
 ExecStart=/usr/local/bin/u880-hall-lid
 Restart=on-failure
 RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_QIPCRTR AF_UNIX
 
 [Install]
 WantedBy=hexagonrpcd-adsp-sensorspd.service

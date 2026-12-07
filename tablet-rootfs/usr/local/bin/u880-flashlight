@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Control U880 rear flashlight LED (white:flash) with persistent brightness memory.
+# Shared by U880 Tools KCM and the Plasma Mobile Flashlight Quick Tile override.
+# Usage: u880-flashlight <get|saved|on|off|toggle|set <0..255>>
+set -euo pipefail
+
+LED="/sys/class/leds/white:flash/brightness"
+MAX_FILE="/sys/class/leds/white:flash/max_brightness"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}"
+SAVED_FILE="$STATE_DIR/u880-flash-brightness"
+
+MAX=255
+[[ -r "$MAX_FILE" ]] && MAX="$(cat "$MAX_FILE")"
+
+get_cur() {
+    [[ -r "$LED" ]] && cat "$LED" || echo "0"
+}
+
+get_saved() {
+    local val=128
+    if [[ -r "$SAVED_FILE" ]]; then
+        val="$(tr -dc '0-9' < "$SAVED_FILE")"
+    fi
+    if [[ -z "$val" || "$val" -lt 1 ]]; then
+        val=128
+    elif [[ "$val" -gt "$MAX" ]]; then
+        val="$MAX"
+    fi
+    echo "$val"
+}
+
+set_val() {
+    local val="${1:-0}"
+    if [[ "$val" -lt 0 ]]; then val=0; fi
+    if [[ "$val" -gt "$MAX" ]]; then val="$MAX"; fi
+    mkdir -p "$STATE_DIR"
+    if [[ "$val" -gt 0 ]]; then
+        echo "$val" > "$SAVED_FILE"
+    fi
+    echo "$val" > "$LED"
+    echo "$val"
+}
+
+case "${1:-get}" in
+    get)
+        get_cur
+        ;;
+    saved)
+        get_saved
+        ;;
+    on)
+        set_val "$(get_saved)"
+        ;;
+    off)
+        set_val 0
+        ;;
+    toggle)
+        if [[ "$(get_cur)" -gt 0 ]]; then
+            set_val 0
+        else
+            set_val "$(get_saved)"
+        fi
+        ;;
+    set)
+        set_val "${2:-0}"
+        ;;
+    *)
+        echo "Usage: $0 <get|saved|on|off|toggle|set <0..255>>" >&2
+        exit 2
+        ;;
+esac

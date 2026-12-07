@@ -6,7 +6,7 @@
                 "Name": "U880 Mainline"
             }
         ],
-        "Description": "Choose EasyEffects audio preset",
+        "Description": "Choose lightweight PipeWire DSP preset",
         "Icon": "view-media-equalizer",
         "Id": "org.u880.quicksetting.soundmode",
         "License": "GPL-2.0-or-later",

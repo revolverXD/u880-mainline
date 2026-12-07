@@ -1,0 +1,21 @@
+// Allow wheel group users to control U880 hardware & sensor services from U880 Tools without password prompts.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        subject.isInGroup("wheel")) {
+        var unit = action.lookup("unit");
+        var verb = action.lookup("verb");
+        var allowedUnits = [
+            "u880-gyro.service",
+            "u880-hall-lid.service",
+            "u880-usb-ss-retrain.service",
+            "hexagonrpcd-adsp-sensorspd.service",
+            "iio-sensor-proxy.service",
+            "droidloomd.service",
+            "u880-zram.service"
+        ];
+        var allowedVerbs = ["start", "stop", "restart"];
+        if (allowedUnits.indexOf(unit) !== -1 && allowedVerbs.indexOf(verb) !== -1) {
+            return polkit.Result.YES;
+        }
+    }
+});

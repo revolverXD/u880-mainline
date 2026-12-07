@@ -1,5 +1,5 @@
 [Unit]
-Description=zram swap (6 GB virtual, zstd, compressed in RAM; Steam/Proton games hit the OOM killer without swap)
+Description=zram swap (configurable via /etc/u880-zram.conf, zstd, compressed in RAM)
 DefaultDependencies=no
 After=systemd-modules-load.service
 Before=swap.target
@@ -7,8 +7,18 @@ Before=swap.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'modprobe zram num_devices=1 && (echo zstd > /sys/block/zram0/comp_algorithm || echo lzo-rle > /sys/block/zram0/comp_algorithm) && echo 6G > /sys/block/zram0/disksize && mkswap /dev/zram0 && swapon -p 100 /dev/zram0'
-ExecStop=/bin/sh -c 'swapoff /dev/zram0 && echo 1 > /sys/block/zram0/reset'
+ExecStart=/usr/local/bin/u880-zram start
+ExecStop=/usr/local/bin/u880-zram stop
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=swap.target

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Manage /dev/zram0 swap using /etc/u880-zram.conf (default ZRAM_SIZE=6G).
+set -euo pipefail
+
+CONF="/etc/u880-zram.conf"
+ZRAM_SIZE="6G"
+if [[ -r "$CONF" ]]; then
+    raw_size="$(sed -nE 's/^[[:space:]]*ZRAM_SIZE=["'\'']?([0-9]+[GM])["'\'']?[[:space:]]*$/\1/p' "$CONF" | tail -n 1)"
+    if [[ "$raw_size" =~ ^([1-9]|1[0-6])G$ ]] || [[ "$raw_size" =~ ^[1-9][0-9]{2,4}M$ ]]; then
+        ZRAM_SIZE="$raw_size"
+    elif [[ -n "$raw_size" ]]; then
+        echo "u880-zram: ignoring invalid ZRAM_SIZE '$raw_size', using $ZRAM_SIZE" >&2
+    fi
+fi
+
+case "${1:-start}" in
+    start)
+        modprobe zram num_devices=1
+        if [[ -e /sys/block/zram0/disksize ]] && [[ "$(cat /sys/block/zram0/disksize)" != "0" ]]; then
+            swapoff /dev/zram0 2>/dev/null || true
+            echo 1 > /sys/block/zram0/reset
+        fi
+        (echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || echo lzo-rle > /sys/block/zram0/comp_algorithm)
+        echo "$ZRAM_SIZE" > /sys/block/zram0/disksize
+        mkswap /dev/zram0 >/dev/null
+        swapon -p 100 /dev/zram0
+        ;;
+    stop)
+        swapoff /dev/zram0 2>/dev/null || true
+        if [[ -w /sys/block/zram0/reset ]]; then
+            echo 1 > /sys/block/zram0/reset
+        fi
+        ;;
+    *)
+        echo "Usage: $0 <start|stop>" >&2
+        exit 2
+        ;;
+esac

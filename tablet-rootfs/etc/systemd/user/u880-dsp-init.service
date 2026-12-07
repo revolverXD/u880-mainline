@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore U880 Lightweight PipeWire DSP Preset
+After=pipewire.service wireplumber.service
+Wants=pipewire.service wireplumber.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/u880-sound-mode init
+
+[Install]
+WantedBy=pipewire.service

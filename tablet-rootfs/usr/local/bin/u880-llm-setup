@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Helper invoked by U880 Tools KCM (Hexagon NPU tab) to build/update llama.cpp
+# and download the Gemma 4 E2B Q4_0 GGUF model.
+# Usage:
+#   u880-llm-setup build-llama
+#   u880-llm-setup download-gemma4 [models_dir]
+set -euo pipefail
+
+SRC_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/u880-llama-src"
+PREFIX="${LLAMA_DIR:-/opt/llama-hexagon}"
+MODELS_DIR="${2:-$HOME/models}"
+
+cmd="${1:-help}"
+case "$cmd" in
+    build-llama)
+        mkdir -p "$(dirname "$SRC_DIR")"
+        if [[ -d "$SRC_DIR/.git" ]]; then
+            echo "Updating llama.cpp in $SRC_DIR..."
+            git -C "$SRC_DIR" pull --ff-only
+        else
+            echo "Cloning llama.cpp into $SRC_DIR..."
+            git clone --depth=1 https://github.com/ggml-org/llama.cpp.git "$SRC_DIR"
+        fi
+
+        # Preserve existing prebuilt Hexagon HTP DSP skels if no hexagon-clang SDK is on-device
+        SKEL_BACKUP=""
+        if compgen -G "$PREFIX/lib/libggml-htp-*.so" >/dev/null 2>&1; then
+            SKEL_BACKUP="$(mktemp -d)"
+            cp -a "$PREFIX"/lib/libggml-htp-*.so "$SKEL_BACKUP/"
+        fi
+
+        CMAKE_FLAGS=(
+            -B "$SRC_DIR/build"
+            -S "$SRC_DIR"
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_INSTALL_PREFIX="$PREFIX"
+            -DBUILD_SHARED_LIBS=ON
+            -DLLAMA_BUILD_TESTS=OFF
+            -DLLAMA_BUILD_EXAMPLES=OFF
+        )
+        if [[ -d /opt/qairt ]] || [[ -n "${HEXAGON_SDK_ROOT:-}" ]]; then
+            CMAKE_FLAGS+=(-DGGML_HEXAGON=ON)
+        fi
+
+        cmake "${CMAKE_FLAGS[@]}"
+        cmake --build "$SRC_DIR/build" -j4 --target llama-cli llama-server llama-bench llama-completion
+        cmake --install "$SRC_DIR/build"
+
+        if [[ -n "$SKEL_BACKUP" ]]; then
+            cp -n "$SKEL_BACKUP"/libggml-htp-*.so "$PREFIX/lib/" 2>/dev/null || true
+            rm -rf "$SKEL_BACKUP"
+        fi
+        echo "llama.cpp built and installed into $PREFIX"
+        ;;
+
+    download-gemma4)
+        mkdir -p "$MODELS_DIR"
+        TARGET="$MODELS_DIR/gemma-4-E2B_q4_0-it.gguf"
+        PART="$TARGET.part"
+        AUTH_ARGS=()
+        if [[ -n "${HF_TOKEN:-}" ]]; then
+            AUTH_ARGS=(-H "Authorization: Bearer $HF_TOKEN")
+        fi
+
+        URLS=(
+            "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf"
+            "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf"
+            "https://huggingface.co/lmstudio-community/gemma-4-E2B-it-GGUF/resolve/main/gemma-4-E2B-it-Q4_0.gguf"
+        )
+        ok=0
+        for url in "${URLS[@]}"; do
+            echo "Trying $url ..."
+            if curl -fL --retry 3 -C - "${AUTH_ARGS[@]}" -o "$PART" "$url"; then
+                mv -f "$PART" "$TARGET"
+                echo "Downloaded Gemma 4 E2B Q4_0 to $TARGET"
+                ok=1
+                break
+            fi
+        done
+        if [[ "$ok" -ne 1 ]]; then
+            echo "Failed to download Gemma 4 E2B Q4_0 from HuggingFace (check internet or HF_TOKEN)." >&2
+            exit 1
+        fi
+        ;;
+
+    *)
+        echo "Usage: $0 <build-llama|download-gemma4 [models_dir]>" >&2
+        exit 2
+        ;;
+esac
