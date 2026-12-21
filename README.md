@@ -2,10 +2,10 @@
 
 # Alldocube iPlay 70 mini Ultra (U880) — Mainline Linux
 
-**Mainline Linux 7.4-rc4 · Arch Linux ARM · KDE Plasma Mobile 6.8**  
+**Mainline Linux 7.4 · Arch Linux ARM · KDE Plasma Mobile 6.8**  
 Snapdragon 7+ Gen 3 (`SM7675`) · Adreno 735 · Hexagon V73 NPU · Native ARM64 Steam
 
-![Kernel](https://img.shields.io/badge/Kernel-7.4--rc4--u880e-blue?style=flat-square&logo=linux&logoColor=white)
+![Kernel](https://img.shields.io/badge/Kernel-7.4.0--u880e-blue?style=flat-square&logo=linux&logoColor=white)
 ![SoC](https://img.shields.io/badge/SoC-SM7675%20Snapdragon%207%2B%20Gen%203-e60023?style=flat-square)
 ![Desktop](https://img.shields.io/badge/DE-Plasma%20Mobile%206.8-1d99f3?style=flat-square&logo=kde&logoColor=white)
 ![GPU](https://img.shields.io/badge/GPU-Adreno%20735%20%C2%B7%20Vulkan%201.4-2e7d32?style=flat-square)
@@ -16,7 +16,7 @@ Snapdragon 7+ Gen 3 (`SM7675`) · Adreno 735 · Hexagon V73 NPU · Native ARM64 
 
 </div>
 
-A mainline Linux `7.4-rc4` / `7.3.1` port for one tablet: **Alldocube iPlay 70 mini Ultra, Global model, codename `U880`** (Qualcomm SM7675 "Cliffs", 12 GB RAM, 256 GB UFS — chip reports 4.0, vendor spec says 3.1 — 8.8" 1600×2560 144 Hz IPS panel). It boots Arch Linux ARM directly from internal UFS with KDE Plasma Mobile 6.8 (and the Denial shell), hardware GPU/display/NPU acceleration, Wi-Fi 6, Bluetooth 5.4 + Auracast, cameras, hardware video codecs, sensors, USB-C DP alt-mode, hardware charge bypass, and native ARM64 Steam + Proton. Android was removed from internal storage.
+A mainline Linux `7.4` (with `7.4-rc4` / `7.3.1` fallbacks) port for one tablet: **Alldocube iPlay 70 mini Ultra, Global model, codename `U880`** (Qualcomm SM7675 "Cliffs", 12 GB RAM, 256 GB UFS — chip reports 4.0, vendor spec says 3.1 — 8.8" 1600×2560 144 Hz IPS panel). It boots Arch Linux ARM directly from internal UFS with KDE Plasma Mobile 6.8 (and the Denial shell), AppArmor LSM + Rust Android Binder, hardware GPU/display/NPU acceleration, Wi-Fi 6, Bluetooth 5.4 + Auracast, cameras, hardware video codecs, sensors, USB-C DP alt-mode, hardware charge bypass, and native ARM64 Steam + Proton. Android was removed from internal storage.
 
 This repository holds everything needed to rebuild the system **for the same tablet**, plus notes explaining every piece. It does **not** contain the Linux source tree, vendor firmware, or private keys (see [What is not in this repo](#what-is-not-in-this-repo)).
 
@@ -27,7 +27,7 @@ This repository holds everything needed to rebuild the system **for the same tab
 
 ## Hardware & Feature Status
 
-Tested on **`7.4.0-rc4-u880e`** (default since 2026-11-25) and **`7.3.1-u880e`** (known-good fallback), boot slot `b`, Arch Linux ARM, Plasma Mobile 6.8.
+Tested on **`7.4.0-u880e`** (Linux 7.4 final, default since 2026-12-21; previously verified on `7.4.0-rc4-u880e` and `7.3.1-u880e`), boot slot `b`, Arch Linux ARM, Plasma Mobile 6.8.
 
 **Legend:** `✅ Works` · `⚠️ Partial / Caveat` · `❌ Not Working / Not Supported` · `➖ Not Present on Hardware`
 
@@ -37,7 +37,7 @@ Tested on **`7.4.0-rc4-u880e`** (default since 2026-11-25) and **`7.3.1-u880e`**
 |---|---|---|
 | ✅ | **CPU, cpufreq, cpuidle & Thermals** | 1× Cortex-X4 + 4× Cortex-A720 + 3× Cortex-A520; DT cooling maps + `u880-thermal-guard` (1.5 s smoothed slope, zero false throttling) |
 | ✅ | **GPU (Adreno 735)** | `msm` DRM + Mesa 26.3.1 (`turnip` Vulkan 1.4 / `freedreno` GL 4.6), `adreno_smmu` `dma-coherent`, preemption, IFPC, `ACV perfmode_bw`, live Plasma System Monitor sensor plugin (`tools/adreno-stats/`), 0 GPU/SMMU/DPU faults |
-| ✅ | **Hexagon NPU (`HTP0`, V73)** | CDSP FastRPC (`cdsprpcd` + patched `fastrpc.ko` fixing the `-ERESTARTSYS` `fl->pending` kref/IOVA leak), QAIRT 2.53 (`qnn-platform-validator` passing on Hexagon Arch V73), and `llama.cpp` (`GGML_HEXAGON`) running **Gemma 4 E2B** (`u880-llm`, Web Chat UI & OpenAI API) |
+| ✅ | **Hexagon NPU (`HTP0`, V73)** | CDSP FastRPC (`cdsprpcd`, with upstream Linux 7.4 `fastrpc.ko` interrupted-invoke release cleanup), QAIRT 2.53 (`qnn-platform-validator` passing on Hexagon Arch V73), and `llama.cpp` (`GGML_HEXAGON`) running **Gemma 4 E2B** (`u880-llm`, Web Chat UI & OpenAI API) |
 | ✅ | **Display (8.8" 1600×2560)** | Native DPU + dual DSI, DSC, UBWC, 144 / 120 / 90 / 60 Hz modes, DPMS, PWM backlight, ALS auto-brightness, plus a 60/90/144 Hz Quick Setting slider |
 | ✅ | **Wi-Fi 6 (`ath11k` WCN6750)** | 2×2 5 GHz / 80 MHz, bounded Wi-Fi Direct P2P concurrency, automatic post-`s2idle` recovery (`u880-net-resume` + `20-u880-wifi-resume`) |
 | ✅ | **Bluetooth 5.4** | A2DP (incl. LDAC & PC Audio Redirect sink), LE Audio unicast LC3 (`CONFIG_BT_LE=y`, verified on Sony HEADPHONES1), **Auracast BIS broadcast** (fixed `LE_EXT_ADV_NON_CONN_IND` in `net/bluetooth/hci_sync.c`), HID, BLE central/peripheral, factory MAC |
@@ -161,14 +161,14 @@ These are bogo-op and synthetic numbers meant for before/after comparisons on th
 - SoC `qcom,cliffs` (SM7675, soc_id 643); the downstream platform is the `pineapple` (SM8650) family.
 - Boot chain: Qualcomm ABL (Android bootloader), A/B slots, Virtual A/B, boot header v2.
 - The kernel base and many drivers come from the [senemos-uke-kernel-mainline](https://github.com/MCC45TR/senemos-uke-kernel-mainline) series (MIT) for
-  the Xiaomi Pad 7 / POCO Pad X1, which has the same SoC. Our delta on top of vanilla Linux is `kernel/u880-kernel-delta-7.4.patch` (7.4-rc4, current) or `kernel/u880-kernel-delta.patch` (7.3.1).
+  the Xiaomi Pad 7 / POCO Pad X1, which has the same SoC. Our delta on top of vanilla Linux is `kernel/u880-kernel-delta-7.4.patch` (Linux `v7.4` final, current) or `kernel/u880-kernel-delta.patch` (7.3.1).
 
 ## Repository map
 
 | Path | What |
 |---|---|
 | `AGENT.md` | rules, pitfalls, verification checklist, and build/flash conventions for AI agents and maintainers |
-| `kernel/` | `u880-kernel-delta-7.4.patch` + `u880-7.4.config` (every source change vs vanilla 7.4-rc4, current); `u880-kernel-delta.patch` + `u880_defconfig` + `u880.config` (vs vanilla 7.3.1, previous); `BUILDING-NEW-KERNEL.md` (porting and build guide) |
+| `kernel/` | `u880-kernel-delta-7.4.patch` + `u880-7.4.config` (every source change vs vanilla Linux `v7.4` final, current); `u880-kernel-delta.patch` + `u880_defconfig` + `u880.config` (vs vanilla 7.3.1, previous); `BUILDING-NEW-KERNEL.md` (porting and build guide) |
 | `dts/u880.dts` | the production device tree as one source file (decompiled from the working DTB, plus our additions) |
 | `stage1/*.dtso`, `stage1/initramfs/` | DT overlays used while bringing the board up; the rescue/boot initramfs source (busybox, `init`) |
 | `stock-dt/` | parsers for the device trees in the stock firmware (`dtbo.py`, `vb.py`). The decompiled vendor trees (`dtb2` = SoC DT, `o25` = board overlay) are **not published**: regenerate them from your own `vendor_boot`/`dtbo` |
@@ -245,47 +245,46 @@ These come from mistakes and a brick on this exact model:
    ```
    *(Omitting `--persist` still builds the full 157-file firmware overlay; add `--persist` to carry over factory sensor calibration for auto-rotate and ambient light.)*
 
-4. **Get the Linux `7.4.0-rc4-u880e` kernel, DTB, initramfs & boot images**
-   - **Option A (Fast — Prebuilt Kernel Release, recommended):** download the prebuilt GPL-2.0 kernel, DTB, and stripped modules from [GitHub Releases (`kernel-7.4.0-rc4-u880e`)](https://github.com/OWNER/u880-mainline/releases/tag/kernel-7.4.0-rc4-u880e) instead of compiling Linux (~10 seconds). New Linux `7.4-rc*` and `7.4.x` stable releases are automatically built by GitHub Actions and published to [GitHub Releases](https://github.com/OWNER/u880-mainline/releases). *(The release ships zero proprietary firmware — your own extracted GPU blobs from Step 3 are packed into `initramfs.cpio.gz` locally.)*
+4. **Get the Linux `7.4.0-u880e` kernel, DTB, initramfs & boot images**
+   - **Option A (Fast — Prebuilt Kernel Release, recommended):** download the prebuilt GPL-2.0 kernel, DTB, and stripped modules from [GitHub Releases (`kernel-7.4.0-u880e`)](https://github.com/OWNER/u880-mainline/releases/tag/kernel-7.4.0-u880e) instead of compiling Linux (~10 seconds). New Linux `7.4.x` stable releases are automatically built by GitHub Actions and published to [GitHub Releases](https://github.com/OWNER/u880-mainline/releases). *(The release ships zero proprietary firmware — your own extracted GPU blobs from Step 3 are packed into `initramfs.cpio.gz` locally.)*
      ```bash
-     REL="https://github.com/OWNER/u880-mainline/releases/download/kernel-7.4.0-rc4-u880e"
+     REL="https://github.com/OWNER/u880-mainline/releases/download/kernel-7.4.0-u880e"
      mkdir -p prebuilt modules-out stage1/initramfs/lib/modules-ufs
-     for f in SHA256SUMS Image-7.4.0-rc4-u880e.gz dtb2-u880.dtb modules-7.4.0-rc4-u880e.tar.zst; do
+     for f in SHA256SUMS Image-7.4.0-u880e.gz dtb2-u880.dtb modules-7.4.0-u880e.tar.zst; do
        curl -fL --retry 3 -o "prebuilt/$f" "$REL/$f"
      done
      (cd prebuilt && sha256sum -c --ignore-missing SHA256SUMS)
-     tar --zstd -xf prebuilt/modules-7.4.0-rc4-u880e.tar.zst -C modules-out
+     tar --zstd -xf prebuilt/modules-7.4.0-u880e.tar.zst -C modules-out
 
-     MK=modules-out/lib/modules/7.4.0-rc4-u880e/kernel
+     MK=modules-out/lib/modules/7.4.0-u880e/kernel
      cp "$MK/drivers/ufs/host/ufs-qcom.ko" "$MK/drivers/soc/qcom/qcom_ice.ko" "$MK/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko" stage1/initramfs/lib/modules-ufs/
      bash scripts/build-initramfs.sh
 
-     ROOT=sd,ufs KIMAGE=prebuilt/Image-7.4.0-rc4-u880e.gz scripts/make-boot-image.sh prebuilt/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
-     KIMAGE=prebuilt/Image-7.4.0-rc4-u880e.gz scripts/make-boot-image.sh prebuilt/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
+     ROOT=sd,ufs KIMAGE=prebuilt/Image-7.4.0-u880e.gz scripts/make-boot-image.sh prebuilt/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
+     KIMAGE=prebuilt/Image-7.4.0-u880e.gz scripts/make-boot-image.sh prebuilt/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
      ```
 
    <details>
    <summary>Option B: Build the kernel and DTB from source instead</summary>
 
    ```bash
-   curl -fL --retry 3 -o linux-7.4-rc4.tar.gz https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc4.tar.gz
-   tar -xf linux-7.4-rc4.tar.gz
-   (cd linux-7.4-rc4 && patch -p1 < ../kernel/u880-kernel-delta-7.4.patch && cp ../kernel/u880-7.4.config .config)
+   git clone --depth=1 -b v7.4 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-7.4
+   (cd linux-7.4 && patch -p1 < ../kernel/u880-kernel-delta-7.4.patch && cp ../kernel/u880-7.4.config .config)
 
    # NixOS: builds Image, Image.gz, modules & installs into ./modules-out/
-   MODULES_OUT="$PWD/modules-out" scripts/build-kernel-nix.sh linux-7.4-rc4
-   # Non-Nix Linux (with Clang 21 on PATH / CLANG_BIN):
-   # make -C linux-7.4-rc4 LLVM=1 ARCH=arm64 LOCALVERSION=-u880e olddefconfig -j"$(nproc)" Image Image.gz modules
-   # make -C linux-7.4-rc4 LLVM=1 ARCH=arm64 LOCALVERSION=-u880e INSTALL_MOD_PATH="$PWD/modules-out" INSTALL_MOD_STRIP=1 modules_install
+   MODULES_OUT="$PWD/modules-out" scripts/build-kernel-nix.sh linux-7.4
+   # Non-Nix Linux (with Clang 18/21 + Rust + bindgen-cli on PATH):
+   # make -C linux-7.4 LLVM=1 ARCH=arm64 LOCALVERSION=-u880e olddefconfig -j"$(nproc)" Image Image.gz modules
+   # make -C linux-7.4 LLVM=1 ARCH=arm64 LOCALVERSION=-u880e INSTALL_MOD_PATH="$PWD/modules-out" INSTALL_MOD_STRIP=1 modules_install
 
    scripts/build-dtb-from-dts.sh
-   MK=modules-out/lib/modules/7.4.0-rc4-u880e/kernel
+   MK=modules-out/lib/modules/7.4.0-u880e/kernel
    mkdir -p stage1/initramfs/lib/modules-ufs
    cp "$MK/drivers/ufs/host/ufs-qcom.ko" "$MK/drivers/soc/qcom/qcom_ice.ko" "$MK/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko" stage1/initramfs/lib/modules-ufs/
    bash scripts/build-initramfs.sh
 
-   ROOT=sd,ufs scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
-   scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
+   ROOT=sd,ufs KIMAGE=linux-7.4/arch/arm64/boot/Image.gz scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-sd.img   # first boot via microSD (falls back to internal UFS)
+   KIMAGE=linux-7.4/arch/arm64/boot/Image.gz scripts/make-boot-image.sh stage1/dtb2-u880.dtb stage1/u880-boot-ufs.img              # once rootfs is installed on internal UFS
    ```
 
    </details>
@@ -294,7 +293,7 @@ These come from mistakes and a brick on this exact model:
    ```bash
    curl -LO http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
    sudo TARBALL=ArchLinuxARM-aarch64-latest.tar.gz \
-        MODULES="$PWD/modules-out/lib/modules/7.4.0-rc4-u880e" \
+        MODULES="$PWD/modules-out/lib/modules/7.4.0-u880e" \
         FWDIR="$SRC/fwdir" SSH_PUBKEY=~/.ssh/id_ed25519.pub \
         scripts/build-rootfs-image.sh rootfs.img
    sudo bash scripts/write-sd-image.sh rootfs.img /dev/sdX   # replace /dev/sdX with your microSD reader
@@ -399,30 +398,29 @@ distrobox create -Y -n aosp -i docker.io/library/ubuntu:24.04 --additional-packa
 ```
 
 On the PC (outside the container) you also need `dtc`, `fastboot` and `adb` (android-tools), `e2fsprogs` (`debugfs`, `mkfs.ext4`), `mtools` (`mdir`, `mcopy`: they read the FAT partitions of the stock package), `unzip`, `git` and `curl` (step 3), `patch`, `libarchive` (`bsdtar`, step 8a), `cpio`, `python3` and `bkerler/edl` (step 0); on NixOS none of them is on `PATH` by default: `nix-shell -p dtc android-tools e2fsprogs mtools unzip libarchive cpio python3 gnupatch git curl` (edl: `pip` in a venv, with the native libraries of its README; Nix does not provide them by default). The 7.3.1 kernel was built with the **Android prebuilt clang r574158**
-(`prebuilts/clang/host/linux-x86/clang-r574158`); the 7.4-rc4 kernel builds with it and also with Nix's clang 21.1.8 (`scripts/build-kernel-nix.sh`), so any clang 21 should work, older ones are untested; Ubuntu 24.04's own repository has no clang 21, so take the AOSP prebuilt, a clang 21 build from your distribution or from `apt.llvm.org` (that last source is not tested here). Boot images are packed with AOSP's `mkbootimg.py` (`system/tools/mkbootimg`): fetch mkbootimg from AOSP (see the paths note above); the AOSP clang is only needed for recipe A of step 3 (3.4 GB), recipe B uses Nix's clang.
+(`prebuilts/clang/host/linux-x86/clang-r574158`); the 7.4 kernel builds with it, with Ubuntu 24.04's `clang-18` (used in CI with Rust + `bindgen-cli 0.72.1`), and with Nix's clang 21 (`scripts/build-kernel-nix.sh`). Boot images are packed with AOSP's `mkbootimg.py` (`system/tools/mkbootimg`): fetch mkbootimg from AOSP (see the paths note above); the AOSP clang is only needed for recipe A of step 3 (3.4 GB), recipe B uses Nix's clang.
 
 ### 3. Build the kernel
 
-**Two kernels are supported; build one of them.** `7.4.0-rc4` (current): `kernel/u880-kernel-delta-7.4.patch` + `kernel/u880-7.4.config`, release `7.4.0-rc4-u880e`. `7.3.1` (previous; `kernel/u880_defconfig` is the input, `kernel/u880.config` the full `.config` it yields, which `clean-rebuild.sh` compares): `kernel/u880-kernel-delta.patch` + `kernel/u880.config`, release `7.3.1-u880e`. Everywhere below, `<release>` means the one you built; the initramfs UFS modules, the boot image and the root filesystem's `/usr/lib/modules/<release>` must all come from the same build.
+**Two kernels are supported; build one of them.** `7.4.0` (current, Linux `v7.4` final): `kernel/u880-kernel-delta-7.4.patch` + `kernel/u880-7.4.config`, release `7.4.0-u880e`. `7.3.1` (previous; `kernel/u880_defconfig` is the input, `kernel/u880.config` the full `.config` it yields, which `clean-rebuild.sh` compares): `kernel/u880-kernel-delta.patch` + `kernel/u880.config`, release `7.3.1-u880e`. Everywhere below, `<release>` means the one you built; the initramfs UFS modules, the boot image and the root filesystem's `/usr/lib/modules/<release>` must all come from the same build.
 
 ```
-# 7.4.0-rc4: get and patch the tree. Run this in the REPO ROOT: step 5 and scripts/make-boot-image.sh look for linux-7.4-rc4/ there (the old git.kernel.org snapshot URL answered 200 with 0 bytes on 2026-11-26, GitHub's tag archive is byte-identical; check the hash, it is the tarball the delta was made against)
-curl -fL --retry 3 --retry-delay 10 -o linux-7.4-rc4.tar.gz https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc4.tar.gz        # sha256 9f13091e6dd2d3576ad86e0c42ffa76b9993805a3f3a00f06981b242ea48aef9, 274538718 bytes
-echo '9f13091e6dd2d3576ad86e0c42ffa76b9993805a3f3a00f06981b242ea48aef9  linux-7.4-rc4.tar.gz' | sha256sum -c      # stop here if this fails (GitHub answered 429 once: wait and retry)
-tar -xf linux-7.4-rc4.tar.gz && cd linux-7.4-rc4
+# 7.4.0 final: clone and patch the tree in the REPO ROOT
+git clone --depth=1 -b v7.4 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-7.4
+cd linux-7.4
 patch -p1 < ../kernel/u880-kernel-delta-7.4.patch && cp ../kernel/u880-7.4.config .config
 ```
 
 Then build it with **one** of these:
 
 ```
-# A) in the container / on a normal distribution with a clang 21 (Android r574158 or any 21.x), inside linux-7.4-rc4:
-make LLVM=<clang>/bin/ ARCH=arm64 LOCALVERSION=-u880e olddefconfig      # leaves .config equal to kernel/u880-7.4.config, except possibly the single line CONFIG_OPENSSL_SUPPORTS_ML_DSA when your OpenSSL is older than 3.5 (that is for the Nix clang 21.1.8 of recipe B; the committed file also records `CONFIG_CC_VERSION_TEXT="clang version 21.1.8"`, so recipe A with the AOSP clang or another 21.x differs in the compiler-version lines too, untested); the committed file is the reference
+# A) in the container / on a normal distribution with clang 18/21 + Rust + bindgen-cli, inside linux-7.4:
+make LLVM=<clang>/bin/ ARCH=arm64 LOCALVERSION=-u880e olddefconfig
 make LLVM=<clang>/bin/ ARCH=arm64 LOCALVERSION=-u880e -j$(nproc) Image Image.gz modules
 make LLVM=<clang>/bin/ ARCH=arm64 LOCALVERSION=-u880e INSTALL_MOD_PATH=$PWD/../modules-out INSTALL_MOD_STRIP=1 modules_install
 
-# B) NixOS without the container (Nix clang 21.1.8): from the REPO ROOT, with the tree's .config in place (it needs an x86_64 OpenSSL; the script fetches one if the store has none). It never runs olddefconfig, but the kernel's own config sync drops CONFIG_OPENSSL_SUPPORTS_ML_DSA with an OpenSSL older than 3.5 here too; harmless:
-MODULES_OUT=$PWD/modules-out scripts/build-kernel-nix.sh linux-7.4-rc4        # (if you are still inside linux-7.4-rc4, `cd ..` first) builds Image, Image.gz, modules and runs modules_install into modules-out/
+# B) NixOS without the container (Nix clang 21 + Rust + bindgen): from the REPO ROOT, with the tree's .config in place:
+MODULES_OUT=$PWD/modules-out scripts/build-kernel-nix.sh linux-7.4        # (if you are still inside linux-7.4, `cd ..` first) builds Image, Image.gz, modules and runs modules_install into modules-out/
 ```
 
 
@@ -442,14 +440,14 @@ make LLVM=<clang>/bin/ ARCH=arm64 LOCALVERSION=-u880e INSTALL_MOD_PATH=$PWD/../m
 
 `LOCALVERSION` **must stay pinned** (`-u880e`): the initramfs and the rootfs carry modules for that exact release and the display driver silently never probes otherwise
 `KVER=7.4-rc4 scripts/clean-rebuild.sh` (or `KVER=7.3.1`) does the pristine-tarball rebuild (needs the AOSP clang or a clang 21 on `PATH`, or `CL=<clang bin dir>`; on NixOS run it where `build-kernel-nix.sh` finds its clang) and compares the result with a working tree (used to prove the delta is complete).
-After you change anything under the tree, regenerate the delta: `python3 scripts/snapshot-kernel-delta.py <pristine 7.3.1 dir> linux-7.3.1`, or for 7.4: `SUFFIX=-7.4 python3 scripts/snapshot-kernel-delta.py <pristine linux-7.4-rc4 dir> linux-7.4-rc4`.
+After you change anything under the tree, regenerate the delta: `python3 scripts/snapshot-kernel-delta.py <pristine 7.3.1 dir> linux-7.3.1`, or for 7.4: `SUFFIX=-7.4 python3 scripts/snapshot-kernel-delta.py <pristine linux-7.4 dir> linux-7.4`.
 
 ### 4. Device tree
 
 `dts/u880.dts` is the production DTB as source (compiled sha256 `34c092d212292e0950475c10802f7f6bb8d7b63da090f79b1b698714fdfd4d50`, 514,171 bytes; up to 2026-11-26 it was 504,107 bytes, `5cc07ae5...`, before the microphone, camera, video, CDSP, TRNG, GPU and touch nodes) (it is the stock SoC DTB with our nodes: cooling maps, vibrator, audio, DP, display, thermal, ...). Compile it (checked 2026-11-27: the result is **byte-identical** to the DTB inside the tested boot image of that day (`boot-7.4rc4-gpu.img`, not in the repo): the sha256 above is the check, 514171 bytes; the camera clock controller is enabled in this file now):
 
 ```
-# (back in the repo root: `cd ..` if you are still inside linux-7.4-rc4)
+# (back in the repo root: `cd ..` if you are still inside linux-7.4)
 dtc -q -I dts -O dtb -o stage1/dtb2-u880.dtb dts/u880.dts        # same as: scripts/build-dtb-from-dts.sh (NixOS: nix-shell -p dtc --run "bash scripts/build-dtb-from-dts.sh")
 # roundtrip check (tested 2026-11-26, prints SAME; the decompile prints harmless reg_format warnings):
 dtc -I dtb -O dts stage1/dtb2-u880.dtb 2>/dev/null | dtc -q -I dts -O dtb 2>/dev/null | cmp - stage1/dtb2-u880.dtb && echo SAME
@@ -468,8 +466,8 @@ The GPU firmware of step 7 must be in the initramfs too, so **do step 7 (at leas
 
 ```
 mkdir -p stage1/initramfs/lib/modules-ufs stage1/initramfs/lib/firmware/qcom
-MK=modules-out/lib/modules/7.4.0-rc4-u880e/kernel      # the stripped modules_install copies (about 200 KB, not 1.4 MB: keeps the initramfs fast); both recipes put them in <repo>/modules-out
-cp $MK/drivers/ufs/host/ufs-qcom.ko $MK/drivers/soc/qcom/qcom_ice.ko $MK/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko stage1/initramfs/lib/modules-ufs/     # the unstripped ones in linux-7.4-rc4/drivers/... also work
+MK=modules-out/lib/modules/7.4.0-u880e/kernel      # the stripped modules_install copies (about 200 KB, not 1.4 MB: keeps the initramfs fast); both recipes put them in <repo>/modules-out
+cp $MK/drivers/ufs/host/ufs-qcom.ko $MK/drivers/soc/qcom/qcom_ice.ko $MK/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko stage1/initramfs/lib/modules-ufs/     # the unstripped ones in linux-7.4/drivers/... also work
 cp <gen71100_sqe.fw gen71100_gmu.bin gen71100_zap.mbn from step 7> stage1/initramfs/lib/firmware/qcom/
 bash scripts/build-initramfs.sh          # -> stage1/initramfs.cpio.gz (it stops when one of the three .ko or one of the three GPU files is missing, and it creates `dev`, `proc`, `sys`, `newroot` and `tmp`, which git does not keep: without them `init` cannot mount anything)   (ALLOW_NO_GPU_FW=1 bash scripts/build-initramfs.sh: without the GPU firmware)
 ```
@@ -577,7 +575,7 @@ The numbered list below is older than 8a/8b: items 1 and 2 (download the tarball
 1. Download `ArchLinuxARM-aarch64-latest.tar.gz` and verify the signature (key `68B3537F39A313B3E574D06777193F152BDBE6A6`).
 2. **This destroys Android's userdata.** Format the UFS `userdata` partition as ext4 with label `u880root` and extract the tarball into it (as root, with xattrs, ACLs, numeric owners).
    Every UFS partition except `userdata` is made read-only by `/etc/udev/rules.d/99-u880-ufs-readonly.rules`; keep it.
-3. Install the kernel modules into `/usr/lib/modules/<release>/` (for example `7.4.0-rc4-u880e`) and run `depmod` (`scripts/build-rootfs-image.sh` does both).
+3. Install the kernel modules into `/usr/lib/modules/<release>/` (for example `7.4.0-u880e`) and run `depmod` (`scripts/build-rootfs-image.sh` does both).
 4. Change the default passwords (`alarm`/`alarm`, `root`/`root`) before putting the tablet on a network, and generate your own SSH key (the scripts expect a project key in `alarm/ssh/`, which is not in git).
 5. Push our configs: `U880_HOST=<ip> scripts/tablet-config.sh push` (units, udev rules, sleep hook, UCM, thermal guard, Bluetooth and display services, Denial settings, `~/.bash_profile` session
    switch). `scripts/tablet-config.sh status` shows differences, `pull` captures them back.
@@ -617,7 +615,7 @@ tablet: check yours with `ls -l /dev/disk/by-partlabel/` before writing anything
 
 ### 10. Verify
 
-On the tablet: `uname -r` is `<release>` (`7.4.0-rc4-u880e` or `7.3.1-u880e`); `ls /sys/class/drm` shows `card1-DSI-1`; `dmesg | grep "UBWC programmed"` shows `STATIC=0x103e CTRL_2=0x2 PRED=0x1`;
+On the tablet: `uname -r` is `<release>` (`7.4.0-u880e`, `7.4.0-rc4-u880e`, or `7.3.1-u880e`); `ls /sys/class/drm` shows `card1-DSI-1`; `dmesg | grep "UBWC programmed"` shows `STATIC=0x103e CTRL_2=0x2 PRED=0x1`;
 `modetest -M msm -p` lists the four refresh modes; thermal zones show the cooling maps (`ls /sys/class/thermal/thermal_zone*/trip_point_*_temp`); `bluetoothctl show` has the factory address;
 `iio-sensor-proxy` sees accelerometer and light; `cat /proc/asound/pcm` lists `MultiMedia3 Capture` and `alsaucm -c U880 set _verb HiFi set _enadev Mic && arecord -D hw:0,2 -f S16_LE -r 48000 -c 2 -d 2 /tmp/mic.wav` records; `cam -l` shows `gc05a2` and `ov13b10`, `cam -c 1 --capture=5` runs at about 27 fps with the screen on; `ls /dev/fastrpc-cdsp /dev/video*` and `cat /sys/class/misc/hw_random/rng_available` (has `qcom_hwrng`); `pactl list short sinks` has `HiFi__Speaker__sink`; `scripts/dpms-fuzz.sh 100 200 4000` finishes without a wedge. Stress and game checks: `scripts/stress-run.sh`, `scripts/game-profile.sh`.
 
@@ -635,7 +633,7 @@ from your stock `qcom,mdss-dsi-*` nodes (`scripts/decode-panel-cmds.py`), and th
 
 ## What is not in this repo
 
-- The Linux source tree (download it: 7.3.1 from kernel.org with `kernel/u880-kernel-delta.patch`, or 7.4-rc4 with `kernel/u880-kernel-delta-7.4.patch`).
+- The Linux source tree (download it: 7.3.1 from kernel.org with `kernel/u880-kernel-delta.patch`, or 7.4 final with `kernel/u880-kernel-delta-7.4.patch`).
 - Vendor firmware and the stock images (extract from your own tablet), the Chinese `abl.elf` unlock files, the AOSP clang and `mkbootimg`.
 - Any keys or passwords: the tablet's SSH key lives in `alarm/ssh/` (git-ignored). Default passwords of the Arch Linux ARM image must be changed.
 - Build outputs and boot images (`stage1/*.img`, `.ko`, ...). They are rebuilt from the sources above.

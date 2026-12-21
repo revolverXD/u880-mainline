@@ -1,6 +1,6 @@
 # AGENT.md: rebuilding and maintaining the U880 mainline port
 
-Guidance for any AI agent or maintainer working on mainline Linux `7.4.0-rc*-u880e` (`7.4-rc4` / `7.4.x`, or legacy `7.3.1`) + Arch Linux ARM + KDE Plasma Mobile 6.8 for the **Alldocube iPlay 70 mini Ultra (U880, Qualcomm SM7675 "Cliffs")**.
+Guidance for any AI agent or maintainer working on mainline Linux `7.4.0-u880e` (`7.4` final / `7.4.x`, with `7.4.0-rc4-u880e` fallback and legacy `7.3.1`) + Arch Linux ARM + KDE Plasma Mobile 6.8 for the **Alldocube iPlay 70 mini Ultra (U880, Qualcomm SM7675 "Cliffs")**.
 
 Read `README.md` first (status tables, Quick Start, repository map, and full step-by-step reference), then read the header comment of any script before running it.
 
@@ -20,8 +20,8 @@ Read `README.md` first (status tables, Quick Start, repository map, and full ste
 
 - **Paths & layout:** Legacy scripts hardcode `/home/USER/External/work/src/mainline` and sibling `../LineageOS/` (`clang-r574158` and `system/tools/mkbootimg`); newer scripts resolve their own repo root (`$M`). When working from another checkout location, run the two `sed` lines in `README.md` ("Paths") temporarily without committing them.
 - **Host build tools:**
-  - **NixOS:** `scripts/build-kernel-nix.sh` builds `Image`, `Image.gz`, modules, and `INSTALL_MOD_STRIP=1 modules_install` using Nix unwrapped Clang 21 + Rust + `bindgen`; `nix-shell -p dtc` compiles `dts/u880.dts`.
-  - **Ubuntu / `aosp` container / standard Linux:** uses `LLVM=1` Clang 21 + `rustup` + `bindgen-cli`, or Android `clang-r574158` under `$SRC/LineageOS/`. Other host tools: `dtc`, `fastboot`, `adb` (`android-tools`), `e2fsprogs`, `mtools`, `unzip`, `libarchive` (`bsdtar`), `cpio`, `zstd`, `python3`, and `bkerler/edl`.
+  - **NixOS:** `scripts/build-kernel-nix.sh` builds `Image`, `Image.gz`, modules, and `INSTALL_MOD_STRIP=1 modules_install` using Nix unwrapped Clang 21 + Rust + `bindgen`; wrap DTB/initramfs/boot-image helpers in `nix-shell -p dtc cpio python3 kmod` when those tools are not on `PATH`.
+  - **Ubuntu / `aosp` container / standard Linux:** uses `LLVM=-18` (GitHub Actions Ubuntu 24.04) or `LLVM=1` Clang 21 + `rustup` + `bindgen-cli 0.72.1`, or Android `clang-r574158` under `$SRC/LineageOS/`. Other host tools: `dtc`, `fastboot`, `adb` (`android-tools`), `e2fsprogs`, `mtools`, `unzip`, `libarchive` (`bsdtar`), `cpio`, `zstd`, `python3`, and `bkerler/edl`.
 - **Reaching the tablet:**
   - **Wi-Fi SSH:** `U880_HOST=<ip> scripts/rssh.sh '<cmd>'`. Wi-Fi / `s2idle` latency can spike, so use `-o ConnectTimeout=30 -o ServerAliveInterval=10` and wrap long on-device builds/benchmarks in `systemd-inhibit --what=idle:sleep`.
   - **USB gadget Ethernet:** `172.16.42.2` (PC side `172.16.42.1/24`), or link-local IPv6 (`ssh root@fe80::<tablet>%<iface>`). Keep NetworkManager profile `u880-usb` scoped with empty `connection.interface-name` and `match.interface-name enp*u*` so it never hijacks the PC's wired NIC. USB Ethernet does not survive suspend and needs a direct PC USB port (no hubs).
@@ -32,12 +32,14 @@ Read `README.md` first (status tables, Quick Start, repository map, and full ste
 - **Firmware extraction (rootless):**
   - `scripts/extract-firmware.sh <U880_B14_V3.0L.1_0311.zip|images_dir> <fwdir> [--persist <persist.bin>] [--stage-initramfs]` extracts vendor/modem/bluetooth blobs, verifies all 157 hashes against `tablet-rootfs/FIRMWARE.sha256`, stages 18 Hexagon CDSP shells + sensor configs/registry + socinfo, and optionally stages `gen71100_*` into `stage1/initramfs/`.
   - `scripts/build-rootfs-image.sh` ensures `/var/lib/hexagonrpcd` is owned by `fastrpc` (`961:961`).
-- **Kernel & delta (`7.4`):**
-  - Canonical files: `kernel/u880-kernel-delta-7.4.patch` + `kernel/u880-7.4.config` (pinned `LOCALVERSION=-u880e`, `CONFIG_RUST=y`, `CONFIG_ANDROID_BINDER_IPC_RUST=y` for Waydroid). Legacy 7.3.1 files omit the `-7.4` suffix.
+- **Kernel & delta (`7.4` final):**
+  - Canonical files: `kernel/u880-kernel-delta-7.4.patch` (rebased onto upstream Linux `v7.4` final; upstream merged the `fastrpc.c` release-cycle leak fix and the `hci_sync.c` periodic-adv connectable check, leaving only the Auracast `LE_EXT_ADV_NON_CONN_IND` hunk in `hci_sync.c`) + `kernel/u880-7.4.config` (pinned `LOCALVERSION=-u880e`, AppArmor LSM, `CONFIG_RUST=y`, `CONFIG_ANDROID_BINDER_IPC_RUST=y` for Waydroid, `CONFIG_DEVMEM` off). Legacy 7.3.1 files omit the `-7.4` suffix.
   - Options that change `struct module` (e.g. `KPROBES`) require a new release name and matching `/usr/lib/modules/<release>`, or out-of-tree/installed modules refuse to load.
-  - After editing the kernel tree, regenerate **only** the `-7.4` delta: `SUFFIX=-7.4 python3 scripts/snapshot-kernel-delta.py <pristine linux-7.4-rc4> <modified tree>`, then validate with `patch -p1 --dry-run` against the pristine tree before committing.
+  - After editing the kernel tree, regenerate **only** the `-7.4` delta: `SUFFIX=-7.4 python3 scripts/snapshot-kernel-delta.py <pristine linux-7.4> <modified tree>`, then validate with `patch -p1 --dry-run` against the pristine `v7.4` tree before committing.
   - `scripts/package-kernel-release.sh` packages redistributable GPL-2.0 release assets (`Image-<rel>.gz`, `dtb2-u880.dtb`, `modules-<rel>.tar.zst`, `config-<rel>`, `SHA256SUMS`), stripping `build`/`source` symlinks and aborting if UFS/`fastrpc.ko` modules are missing, `vermagic` mismatches, or any `lib/firmware` blobs exist.
-  - `.github/workflows/build-kernel-release.yml` checks upstream `git.kernel.org` every 6 hours for new `v7.4-rc*`, `v7.4`, and `v7.4.*` tags, compiles with `LLVM=-18` + Rust + `bindgen-cli`, packages via `scripts/package-kernel-release.sh`, and publishes a GPL-2.0 GitHub Release.
+  - `.github/workflows/build-kernel-release.yml` checks upstream `git.kernel.org` every 6 hours for new `v7.4-rc*`, `v7.4`, and `v7.4.*` tags (using `endsWith(github.repository, '/u880-mainline')` so `export-public.sh` owner redaction does not disable scheduled runs), compiles with `LLVM=-18` + Rust + `bindgen-cli`, packages via `scripts/package-kernel-release.sh`, and publishes a GPL-2.0 GitHub Release (e.g. `kernel-7.4.0-u880e`).
+- **Private → public export:**
+  - Development happens in the private repo (`u880-mainline-private`); `scripts/export-public.sh --push` scrubs private identifiers/logs, verifies 0 scrubbed hits and 0 firmware files, and pushes clean commits to public `OWNER/u880-mainline`. Never commit unredacted private notes or personal identifiers into exported files.
 - **DTB & boot image:**
   - `scripts/build-dtb-from-dts.sh` compiles `dts/u880.dts` -> `stage1/dtb2-u880.dtb`. Always check `dtc -I dtb -O dts` diffs and recompile `stage1/dtb2-u880.dtb` after editing `dts/u880.dts`.
   - `scripts/build-initramfs.sh` packs `stage1/initramfs/` (auto-creating empty `dev proc sys newroot tmp` dirs) with matching `qcom_ice.ko`, `phy-qcom-qmp-ufs.ko`, `ufs-qcom.ko`, and locally extracted `gen71100_*` blobs.
@@ -55,7 +57,7 @@ Read `README.md` first (status tables, Quick Start, repository map, and full ste
 
 ## Verification checklist after a kernel or DT change
 
-- `uname -r` matches expected `7.4.0-rc*-u880e`, and `zcat /proc/config.gz` (or `.config`) has `CONFIG_DEVMEM` off, `CONFIG_RUST=y`, and `CONFIG_ANDROID_BINDER_IPC_RUST=y`.
+- `uname -r` matches expected `7.4.0-u880e` (or `7.4.*-u880e`), AppArmor is active (`cat /sys/module/apparmor/parameters/enabled` prints `Y`, `aa-status` shows enforcing profiles), and `zcat /proc/config.gz` (or `.config`) has `CONFIG_DEVMEM` off, `CONFIG_RUST=y`, and `CONFIG_ANDROID_BINDER_IPC_RUST=y`.
 - If `kernel/u880-kernel-delta-7.4.patch` changed: `patch -p1 --dry-run` against pristine source exits `0`.
 - Display & GPU: `/sys/class/drm/card1-DSI-1` exists; `dmesg | grep "UBWC programmed"` shows `STATIC=0x103e CTRL_2=0x2 PRED=0x1`; scanout modifier in `/sys/kernel/debug/dri/1/state` (temporary `DEV=1` boot image) is `0x500000000000001`; 4 modes in `modetest -M msm -p`; `scripts/dpms-fuzz.sh` clean; verify the physical panel visually (with a camera if needed — compositor screenshots can hide UBWC/panel glitches).
 - Thermal, connectivity, audio, sensors, NPU: all thermal zones have trips and cooling devices; `bluetoothctl show` shows the factory BT address from `persist/nv/macbt` and `btmgmt info` lists `connectable`; speakers (`HiFi`) and USB/DP sinks work; `monitor-sensor` / D-Bus reports `AccelerometerOrientation` and `LightLevel` cleanly across `systemctl restart iio-sensor-proxy.service`; `/dev/fastrpc-cdsp` works and shows zero DMA-buf/context leaks across repeated runs or `SIGINT`; no `stuck at` / `frame done timeout` / `gpu fault` bursts in `dmesg`.
