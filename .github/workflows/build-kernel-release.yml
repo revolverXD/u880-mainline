@@ -213,7 +213,7 @@ jobs:
           ### Included assets
           - \`Image-${KREL}.gz\` — compressed arm64 Linux \`${KREL}\` kernel (\`CONFIG_RUST=y\` / \`rust_binder\` enabled for Waydroid)
           - \`dtb2-u880.dtb\` — production U880 device tree compiled from \`dts/u880.dts\`
-          - \`modules-${KREL}.tar.zst\` — stripped \`/lib/modules/${KREL}\` (includes the \`fastrpc.ko\` kref/IOVA leak fix for Hexagon NPU and the 3 UFS boot modules)
+          - \`modules-${KREL}.tar.zst\` — stripped \`/lib/modules/${KREL}\` (includes upstream 7.4 \`fastrpc.ko\` release cleanup for Hexagon NPU and the 3 UFS boot modules)
           - \`config-${KREL}\` — exact kernel \`.config\` used for this build
           - \`SHA256SUMS\` — SHA-256 checksums for all assets
 
